@@ -1,0 +1,17 @@
+{
+  "defaultDilution": 100,
+  "form": "emulsion",
+  "id": "01KQHPV2F0Q7FC8RJ8BGNJX3HP",
+  "inStock": true,
+  "ingredients": [
+    {
+      "name": "サンプル成分",
+      "racCode": "UN",
+      "totalUseLimit": 5
+    }
+  ],
+  "kind": "pesticide",
+  "name": "サンプル殺ダニ剤",
+  "schemaVersion": 1,
+  "useLimit": 3
+}

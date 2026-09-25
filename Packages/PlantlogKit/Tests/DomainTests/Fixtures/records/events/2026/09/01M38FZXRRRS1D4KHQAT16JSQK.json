@@ -1,0 +1,24 @@
+{
+  "applications": [
+    {
+      "amount": {
+        "unit": "mL",
+        "value": 500
+      },
+      "dilution": 100,
+      "materialId": "01KQHPV2F0Q7FC8RJ8BGNJX3HP",
+      "method": "foliar"
+    }
+  ],
+  "date": "2026-09-24",
+  "id": "01M38FZXRRRS1D4KHQAT16JSQK",
+  "note": "葉裏中心に散布",
+  "plantIds": [
+    "01JT0PP4G05MPBXCF2XB0M392T"
+  ],
+  "schemaVersion": 1,
+  "targetPests": [
+    "ハダニ"
+  ],
+  "type": "pesticide"
+}
