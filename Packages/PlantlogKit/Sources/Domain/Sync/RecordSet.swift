@@ -17,11 +17,7 @@ public struct RecordSet: Sendable, Equatable {
     public static func load(_ files: [String: [UInt8]]) -> (records: RecordSet, problems: [RecordFileError]) {
         var set = RecordSet()
         var problems: [RecordFileError] = []
-        for (path, bytes) in files {
-            let parts = path.split(separator: "/")
-            guard let top = parts.first, RecordKind.allCases.contains(where: { $0.directory == top }),
-                  parts.last != ".gitkeep"
-            else { continue }
+        for (path, bytes) in files where RecordPath.isInRecordDirectory(path) {
             do {
                 set.insert(try Record.decode(path: path, bytes: bytes))
             } catch {
@@ -39,6 +35,9 @@ public struct RecordSet: Sendable, Equatable {
 
     /// Every record, in no particular order.
     public var all: some Collection<Record> { records.values }
+
+    /// The kind and id of every record, in no particular order.
+    public var refs: some Collection<RecordRef> { records.keys }
 
     /// Adds the record, replacing the one with the same kind and id.
     public mutating func insert(_ record: Record) {
@@ -111,13 +110,13 @@ public struct ApplyResult: Sendable, Equatable {
 }
 
 extension RecordSet {
-    /// Replays operations on these records, merging field by field:
+    /// Replays changes on these records, merging field by field:
     ///
     /// - a field nobody else changed takes the new value;
     /// - a field changed elsewhere to another value still takes the new value
     ///   (the later push wins), and the overwritten value becomes a conflict;
     /// - a deletion wins over edits; the dropped content becomes a conflict;
-    /// - replaying an operation that is already in the commit changes nothing.
+    /// - replaying a change that is already in the commit does nothing.
     ///
     /// Plants touched by status events get the status of their latest status
     /// event, so the commit keeps plantctl's rule. A plant left with no status
@@ -125,7 +124,7 @@ extension RecordSet {
     ///
     /// References between records are not checked: deleting a plant that
     /// events still point to is the caller's to prevent.
-    public func applying(_ operations: [Operation]) -> ApplyResult {
+    public func applying(_ changes: [Change]) -> ApplyResult {
         var state = self
         var conflicts: [Conflict] = []
         var touched: Set<RecordRef> = []
@@ -137,12 +136,12 @@ extension RecordSet {
             }
         }
 
-        for operation in operations {
-            switch operation {
+        for change in changes {
+            switch change {
             case .create(let record):
                 if let existing = state[record.ref] {
                     // Already committed (a push whose reply was lost) and maybe
-                    // edited since: the commit is newer than this operation.
+                    // edited since: the commit is newer than this change.
                     if existing != record {
                         conflicts.append(Conflict(record: record.ref, field: [], lost: record.json, kept: existing.json))
                     }

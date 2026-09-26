@@ -1,11 +1,11 @@
 /// One change the user made, waiting in the outbox.
 ///
-/// The outbox keeps operations rather than finished files, so a push that
-/// loses the race against another commit (a hand edit on the Mac, say) can
-/// replay them on top of that commit. Each operation carries what it needs to
-/// notice a concurrent change: an update carries the value every field had
-/// when the user started editing.
-public enum Operation: Sendable, Equatable {
+/// The outbox keeps changes rather than finished files, so a push that loses
+/// the race against another commit (a hand edit on the Mac, say) can replay
+/// them on top of that commit. Each change carries what it needs to notice a
+/// concurrent edit: an update carries the value every field had when the user
+/// started editing.
+public enum Change: Sendable, Equatable {
     /// A new record. Its id is new, so it never collides with anything.
     case create(Record)
     /// Changed fields of an existing record.
@@ -18,14 +18,14 @@ public enum Operation: Sendable, Equatable {
 
     /// The update that turns `old` into `new`, two versions of one record, or
     /// nil when nothing changed.
-    public static func edit(from old: Record, to new: Record) -> Operation? {
+    public static func edit(from old: Record, to new: Record) -> Change? {
         precondition(old.ref == new.ref, "edit(from:to:) needs two versions of the same record")
         guard case .object(let a) = old.json, case .object(let b) = new.json else { return nil }
         let edits = FieldEdit.differences(from: a, to: b, mergeable: old.kind.mergeableObjects)
         return edits.isEmpty ? nil : .update(old.ref, edits)
     }
 
-    /// The record the operation changes.
+    /// The record the change applies to.
     public var target: RecordRef {
         switch self {
         case .create(let record): record.ref
@@ -118,8 +118,8 @@ extension JSONValue {
 
 // MARK: - Storage in the outbox
 
-extension Operation {
-    /// The operation as JSON, for the outbox table.
+extension Change {
+    /// The change as JSON, for the outbox table.
     public var json: JSONValue {
         switch self {
         case .create(let record):
@@ -160,6 +160,29 @@ extension Operation {
         case let other:
             throw RecordDecodingError(path: "op", message: "unknown operation \"\(other)\"")
         }
+    }
+}
+
+extension Conflict {
+    /// The conflict as JSON, for the conflict log.
+    public var json: JSONValue {
+        var fields: [String: JSONValue] = [
+            "kind": .string(record.kind.rawValue), "id": .string(record.id.rawValue), "field": .strings(field),
+        ]
+        fields["lost"] = lost
+        fields["kept"] = kept
+        return .object(fields)
+    }
+
+    public init(json: JSONValue) throws(RecordDecodingError) {
+        var r = try FieldReader(json, path: "")
+        let ref = RecordRef(try r.required("kind", Decode.recordKind), try r.required("id", Decode.ulid))
+        self.init(
+            record: ref,
+            field: try r.required("field", Decode.array(Decode.string)),
+            lost: try r.optional("lost", Decode.any),
+            kept: try r.optional("kept", Decode.any)
+        )
     }
 }
 

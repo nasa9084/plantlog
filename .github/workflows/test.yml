@@ -19,5 +19,7 @@ jobs:
     container: swift:6.2
     steps:
       - uses: actions/checkout@v7
+      - name: SQLiteのヘッダを入れる（GRDBがLinuxで使う）
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
       - name: PlantlogKit のテスト
         run: swift test --package-path Packages/PlantlogKit

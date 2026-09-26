@@ -39,7 +39,7 @@ extension RecordSet {
     }
 }
 
-@Suite struct OperationTests {
+@Suite struct ChangeTests {
     @Test func editListsChangedFields() throws {
         let original = try #require(fixtureRecords().plant(plantA))
         var edited = original
@@ -47,7 +47,7 @@ extension RecordSet {
         edited.note = nil
         edited.acquisition?.price = Money(amount: 1200)
         edited.tags = ["アロイド", "つる性"]
-        let op = Operation.edit(from: .plant(original), to: .plant(edited))
+        let op = Change.edit(from: .plant(original), to: .plant(edited))
         #expect(op == .update(plantA, [
             FieldEdit(
                 path: ["acquisition", "price"],
@@ -62,20 +62,20 @@ extension RecordSet {
 
     @Test func editOfUnchangedRecordIsNil() throws {
         let plant = try #require(fixtureRecords().plant(plantA))
-        #expect(Operation.edit(from: .plant(plant), to: .plant(plant)) == nil)
+        #expect(Change.edit(from: .plant(plant), to: .plant(plant)) == nil)
     }
 
     @Test func fillingInAnAcquisitionAddsItsFields() {
         let bare = Plant(id: plantA.id, name: "x")
         var filled = bare
         filled.acquisition = Acquisition(date: day("2026-09-01"), method: .gift)
-        #expect(Operation.edit(from: .plant(bare), to: .plant(filled)) == .update(plantA, [
+        #expect(Change.edit(from: .plant(bare), to: .plant(filled)) == .update(plantA, [
             FieldEdit(path: ["acquisition", "date"], old: nil, new: .string("2026-09-01")),
             FieldEdit(path: ["acquisition", "method"], old: nil, new: .string("gift")),
         ]))
     }
 
-    static let samples: [Operation] = [
+    static let samples: [Change] = [
         .create(.vendor(Vendor(id: ulid("01M3A00000000000000000VEN1"), name: "園芸店", kind: .store))),
         .update(plantA, [
             FieldEdit(path: ["name"], old: .string("a"), new: .string("b")),
@@ -89,21 +89,21 @@ extension RecordSet {
     ]
 
     @Test(arguments: samples)
-    func storesAsJSON(_ op: Operation) throws {
+    func storesAsJSON(_ op: Change) throws {
         let text = CanonicalJSON.encode(op.json)
-        #expect(try Operation(json: JSONParser.parse(text)) == op)
+        #expect(try Change(json: JSONParser.parse(text)) == op)
     }
 
     @Test func rejectsUnknownOperations() {
         let error = #expect(throws: RecordDecodingError.self) {
-            try Operation(json: JSONParser.parse(bytes(#"{"op":"rename"}"#)))
+            try Change(json: JSONParser.parse(bytes(#"{"op":"rename"}"#)))
         }
         #expect(error == RecordDecodingError(path: "op", message: #"unknown operation "rename""#))
     }
 
     @Test func rejectsEmptyFieldPaths() {
         let json = #"{"op":"update","kind":"plant","id":"01JT0PP4G05MPBXCF2XB0M392T","edits":[{"path":[],"new":1}]}"#
-        let error = #expect(throws: RecordDecodingError.self) { try Operation(json: JSONParser.parse(bytes(json))) }
+        let error = #expect(throws: RecordDecodingError.self) { try Change(json: JSONParser.parse(bytes(json))) }
         #expect(error == RecordDecodingError(path: "edits[0].path", message: "empty field path"))
     }
 }
@@ -126,7 +126,7 @@ extension RecordSet {
 
     @Test func takesEditsToDifferentFieldsFromBothSides() throws {
         let remote = try commitWithMacEdit { $0.note = "Macで編集" }
-        let rename = Operation.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
+        let rename = Change.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
         let result = remote.applying([rename])
         let merged = try #require(result.records.plant(plantA))
         #expect(merged.name == "モンステラ")
@@ -137,7 +137,7 @@ extension RecordSet {
 
     @Test func laterPushWinsOnTheSameField() throws {
         let remote = try commitWithMacEdit { $0.name = "Macの名前" }
-        let rename = Operation.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("アプリの名前"))])
+        let rename = Change.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("アプリの名前"))])
         let result = remote.applying([rename])
         #expect(result.records.plant(plantA)?.name == "アプリの名前")
         #expect(result.conflicts == [
@@ -147,7 +147,7 @@ extension RecordSet {
 
     @Test func sameChangeOnBothSidesIsNoConflict() throws {
         let remote = try commitWithMacEdit { $0.name = "モンステラ" }
-        let rename = Operation.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
+        let rename = Change.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
         let result = remote.applying([rename])
         #expect(result.conflicts.isEmpty)
         #expect(result.fileChanges.isEmpty)
@@ -155,7 +155,7 @@ extension RecordSet {
 
     @Test func mergesAcquisitionFieldByField() throws {
         let remote = try commitWithMacEdit { $0.acquisition?.price = Money(amount: 1500) }
-        let redate = Operation.update(plantA, [
+        let redate = Change.update(plantA, [
             FieldEdit(path: ["acquisition", "date"], old: .string("2025-04-29"), new: .string("2025-05-03")),
         ])
         let result = remote.applying([redate])
@@ -169,7 +169,7 @@ extension RecordSet {
         let original = try #require(commit.plant(plantA))
         var cleared = original
         cleared.acquisition = nil
-        let op = try #require(Operation.edit(from: .plant(original), to: .plant(cleared)))
+        let op = try #require(Change.edit(from: .plant(original), to: .plant(cleared)))
         let result = commit.applying([op])
         let merged = try #require(result.records[plantA])
         #expect(merged.json.value(at: ["acquisition"]) == nil)
@@ -189,7 +189,7 @@ extension RecordSet {
         fields["watering"] = .object(["intervalDays": .int(7)])
         remote.insert(try Record(kind: .plant, json: .object(fields)))
 
-        let rename = Operation.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
+        let rename = Change.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
         let merged = try #require(remote.applying([rename]).records[plantA])
         #expect(merged.json.value(at: ["watering", "intervalDays"]) == .int(7))
         #expect(merged.json.value(at: ["name"]) == .string("モンステラ"))
@@ -198,7 +198,7 @@ extension RecordSet {
     @Test func editOfADeletedRecordIsDropped() throws {
         var remote = commit
         remote.remove(plantA)
-        let rename = Operation.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
+        let rename = Change.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))])
         let result = remote.applying([rename])
         #expect(result.records[plantA] == nil)
         #expect(result.fileChanges.isEmpty)
@@ -221,7 +221,7 @@ extension RecordSet {
     @Test func replayingCommittedOperationsChangesNothing() throws {
         let original = try #require(commit[pesticideEvent])
         let newVendor = Record.vendor(Vendor(name: "園芸店"))
-        let ops: [Operation] = [
+        let ops: [Change] = [
             .create(newVendor),
             .update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("モンステラ"))]),
             .delete(pesticideEvent, base: original.json),
@@ -252,7 +252,7 @@ extension RecordSet {
     }
 
     @Test func undoingAnEditInTheSameBatchLeavesTheFileAlone() {
-        let ops: [Operation] = [
+        let ops: [Change] = [
             .update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .string("x"))]),
             .update(plantA, [FieldEdit(path: ["name"], old: .string("x"), new: .string("サンプルA"))]),
         ]
@@ -262,7 +262,7 @@ extension RecordSet {
     }
 
     @Test func invalidMergeKeepsTheCommittedRecord() {
-        let broken = Operation.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .int(1))])
+        let broken = Change.update(plantA, [FieldEdit(path: ["name"], old: .string("サンプルA"), new: .int(1))])
         let result = commit.applying([broken])
         #expect(result.fileChanges.isEmpty)
         #expect(result.records == commit)
@@ -270,7 +270,7 @@ extension RecordSet {
     }
 
     @Test func changingAnEventDateMovesItsFile() throws {
-        let move = Operation.update(pesticideEvent, [
+        let move = Change.update(pesticideEvent, [
             FieldEdit(path: ["date"], old: .string("2026-09-24"), new: .string("2026-10-01")),
         ])
         let result = commit.applying([move])
@@ -322,7 +322,7 @@ extension RecordSet {
             localId: "NEW-PHOTO/L0/001", takenAt: try #require(Timestamp(rawValue: "2026-09-25T09:00:00+09:00")),
             width: 4032, height: 3024
         )
-        let attach = Operation.attachPhotos(event: observeEvent.id, [existing, new])
+        let attach = Change.attachPhotos(event: observeEvent.id, [existing, new])
         let result = commit.applying([attach])
         #expect(result.records.event(observeEvent)?.photos == [existing, new])
         #expect(result.fileChanges.count == 1)
@@ -337,7 +337,7 @@ extension RecordSet {
         var renamed = original
         renamed.name = "モンステラ・アダンソニー"
         let watering = Event(type: .water, date: day("2026-09-25"), plantIds: [plantA.id, plantB.id])
-        let outbox = [try #require(Operation.edit(from: .plant(original), to: .plant(renamed))), .create(.event(watering))]
+        let outbox = [try #require(Change.edit(from: .plant(original), to: .plant(renamed))), .create(.event(watering))]
 
         // Meanwhile the Mac pushed: a note on plant A and a new vendor.
         var remote = try commitWithMacEdit { $0.note = "Macで編集" }

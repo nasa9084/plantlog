@@ -136,6 +136,16 @@ public struct RecordPath: Sendable, Equatable {
     public let kind: RecordKind
     public let id: ULID
 
+    /// Whether a file belongs to the records: it is inside one of the record
+    /// directories and is not a `.gitkeep` placeholder. Such a file that is
+    /// not a valid record path is a problem to report, not something to skip.
+    public static func isInRecordDirectory(_ path: String) -> Bool {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count > 1, let top = parts.first, RecordKind.allCases.contains(where: { $0.directory == top })
+        else { return false }
+        return parts.last != ".gitkeep"
+    }
+
     /// Returns nil for paths outside the record layout (README.md, schema/, ...).
     public init?(_ path: String) {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
