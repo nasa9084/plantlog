@@ -14,9 +14,10 @@ Packages/PlantlogKit/          アプリの中身（Swift Package）
     Fixtures/records/          plants-dataの tools/plantctl/testdata/valid/ の写し
   Tests/StoreTests/
   Tests/GitHubSyncTests/       偽のGitHubを相手にした同期のテストを含む
+docs/design.md                 設計書（Claude Docsから書き出したもの）
 ```
 
-写真とアプリ本体（Xcodeプロジェクト）は、このあと足していく。
+写真とアプリ本体（Xcodeプロジェクト）は作っていない。開発はここで止めている。設計は [docs/design.md](docs/design.md) にある。
 
 ## Domain
 
