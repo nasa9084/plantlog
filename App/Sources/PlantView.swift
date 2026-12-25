@@ -14,6 +14,10 @@ struct PlantView: View {
     @State private var picked: [PhotosPickerItem] = []
     @State private var shownPhoto: Photo?
     @State private var eventToDelete: EventDetail?
+    @State private var showsAllEvents = false
+
+    /// How many events show at first, so that the basic information stays near.
+    private static let recentEvents = 5
 
     private enum Sheet: Identifiable {
         case edit(PlantDetail)
@@ -34,8 +38,8 @@ struct PlantView: View {
             if let detail {
                 photos(detail)
                 now(detail.plant)
-                basics(detail)
                 events(detail)
+                basics(detail)
             }
         }
         .overlay { if detail == nil { ProgressView() } }
@@ -154,7 +158,7 @@ struct PlantView: View {
         let plant = detail.plant
         let acquisition = detail.acquisition
         return Section("基本") {
-            LabeledContent("状態") { Label(plant.status.title, systemImage: plant.status.symbol) }
+            LabeledContent("状態", value: plant.status.title)
             row("品種", plant.cultivar)
             row("種類", plant.kind.map { genus in PlantKind.named(genus).map { "\($0.title)（\(genus)）" } ?? genus })
             row("最終植え替え", detail.lastRepottedOn?.text)
@@ -204,13 +208,16 @@ struct PlantView: View {
             if detail.events.isEmpty {
                 Button("最初の出来事を記録", systemImage: "square.and.pencil") { sheet = .record }
             }
-            ForEach(detail.events) { event in
+            ForEach(showsAllEvents ? detail.events : Array(detail.events.prefix(Self.recentEvents))) { event in
                 Button { sheet = .event(event.id) } label: { EventRow(detail: event) }
                     .buttonStyle(.plain)
                     .swipeActions {
                         Button("消す", systemImage: "trash") { eventToDelete = event }
                             .tint(.red)
                     }
+            }
+            if !showsAllEvents, detail.events.count > Self.recentEvents {
+                Button("すべて見る（\(detail.events.count)件）") { withAnimation { showsAllEvents = true } }
             }
         }
     }

@@ -36,8 +36,8 @@ final class ScreenshotTests: XCTestCase {
         snapshot("03-plant")
         app.buttons["咲いている"].firstMatch.tap()
         XCTAssertTrue(app.buttons["咲いている"].firstMatch.isSelected)
-        app.swipeUp()
-        snapshot("04-events")
+        XCTAssertTrue(app.buttons.containing(NSPredicate(format: "label CONTAINS '開花'")).firstMatch.exists, "開花が出来事に残らない")
+        snapshot("04-bloom")
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(plant("モンステラ").waitForExistence(timeout: 5))
         XCTAssertFalse(plant("パキラ").exists, "戻ると検索が消える")
@@ -92,9 +92,7 @@ final class ScreenshotTests: XCTestCase {
     }
 
     func testDarkMode() {
-        XCUIDevice.shared.appearance = .dark
-        defer { XCUIDevice.shared.appearance = .light }
-        launch()
+        launch("-PlantlogDark")
         snapshot("12-dark-list")
         plant("モンステラ").tap()
         XCTAssertTrue(app.buttons["編集"].firstMatch.waitForExistence(timeout: 10))

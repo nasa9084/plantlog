@@ -23,6 +23,9 @@ struct PlantlogApp: App {
                 }
             }
             .tint(.green)
+            #if DEBUG
+            .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-PlantlogDark") ? .dark : nil)
+            #endif
         }
     }
 }

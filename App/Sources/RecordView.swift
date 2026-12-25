@@ -9,6 +9,8 @@ struct RecordView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("record.lastType") private var lastType = EventType.repot.rawValue
 
+    @ScaledMetric(relativeTo: .caption) private var tileWidth = 76.0
+
     private let eventId: ULID?
     private let onSaved: () -> Void
     @State private var draft: EventDraft
@@ -104,7 +106,7 @@ struct RecordView: View {
     }
 
     private var typeGrid: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 76), spacing: 8)], spacing: 8) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) {
             ForEach(EventType.known) { type in
                 let isSelected = draft.event.type == type
                 Button { draft.event.type = type } label: {
@@ -112,13 +114,13 @@ struct RecordView: View {
                         Image(systemName: type.symbol)
                             .font(.title3)
                             .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(type.color))
-                            .frame(height: 26)
                         Text(type.title)
                             .font(.caption)
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                             .foregroundStyle(isSelected ? .white : .primary)
                     }
+                    .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, minHeight: 60)
                     .background(
                         isSelected ? AnyShapeStyle(type.color) : AnyShapeStyle(.fill.tertiary), in: .rect(cornerRadius: 12)
@@ -145,7 +147,7 @@ struct RecordView: View {
                         }
                     } label: {
                         Label {
-                            Text(material.name).foregroundStyle(.primary)
+                            Text(material.name).foregroundStyle(Color.primary)
                         } icon: {
                             Image(systemName: index == nil ? "circle" : "checkmark.circle.fill")
                         }
