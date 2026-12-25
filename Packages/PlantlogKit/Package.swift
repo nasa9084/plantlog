@@ -7,7 +7,6 @@ let package = Package(
     products: [
         .library(name: "Domain", targets: ["Domain"]),
         .library(name: "Store", targets: ["Store"]),
-        .library(name: "GitHubSync", targets: ["GitHubSync"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift", from: "7.11.1"),
@@ -18,13 +17,7 @@ let package = Package(
             name: "Store",
             dependencies: ["Domain", .product(name: "GRDB", package: "GRDB.swift")]
         ),
-        .target(name: "GitHubSync", dependencies: ["Domain", "Store"]),
-        .testTarget(
-            name: "DomainTests",
-            dependencies: ["Domain"],
-            resources: [.copy("Fixtures")]
-        ),
+        .testTarget(name: "DomainTests", dependencies: ["Domain"]),
         .testTarget(name: "StoreTests", dependencies: ["Store"]),
-        .testTarget(name: "GitHubSyncTests", dependencies: ["GitHubSync"]),
     ]
 )

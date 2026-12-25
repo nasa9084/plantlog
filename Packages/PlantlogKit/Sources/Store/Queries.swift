@@ -2,192 +2,261 @@ import Domain
 import Foundation
 import GRDB
 
-/// Queries on the query tables. Each takes a `Database`, so screens can run
-/// them once with `store.read` or keep them live with a GRDB ValueObservation.
-/// They all show the records as they will be once the outbox is pushed.
-public enum Queries {
-    /// Plants for the list, by label and then name.
-    /// - Parameters:
-    ///   - status: only plants with this status.
-    ///   - search: text found in the label, name, scientific name, genus,
-    ///     note or a tag.
-    public static func plantSummaries(
-        _ db: Database, status: PlantStatus? = nil, search: String? = nil
-    ) throws -> [PlantSummary] {
-        var conditions: [String] = []
-        var arguments = StatementArguments()
-        if let status {
-            conditions.append("p.status = ?")
-            arguments += [status.rawValue]
-        }
-        if let search = search?.trimmingCharacters(in: .whitespaces), !search.isEmpty {
-            let pattern = "%" + escapeLike(search) + "%"
-            conditions.append("""
-                (p.label LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR p.scientificName LIKE ? ESCAPE '\\'
-                 OR p.genus LIKE ? ESCAPE '\\' OR p.note LIKE ? ESCAPE '\\'
-                 OR EXISTS (SELECT 1 FROM plantTag t WHERE t.plantId = p.id AND t.tag LIKE ? ESCAPE '\\'))
-                """)
-            arguments += StatementArguments(Array(repeating: pattern, count: 6))
-        }
-        let whereClause = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
-        let sql = """
-            SELECT p.id, p.label, p.name, p.genus, p.status, p.pending,
-              (SELECT MAX(e.date) FROM eventPlant ep JOIN event e ON e.id = ep.eventId WHERE ep.plantId = p.id)
-                AS lastEventOn
-            FROM plant p
-            \(whereClause)
-            ORDER BY p.label IS NULL, p.label, p.name, p.id
-            """
-        return try Row.fetchAll(db, sql: sql, arguments: arguments).compactMap { row in
-            guard let id = ULID(rawValue: row["id"]) else { return nil }
-            let lastEventOn: String? = row["lastEventOn"]
-            return PlantSummary(
-                id: id, label: row["label"], name: row["name"], genus: row["genus"],
-                status: PlantStatus(rawValue: row["status"]), lastEventOn: lastEventOn.flatMap { LocalDate(rawValue: $0) },
-                hasPendingChanges: row["pending"]
-            )
-        }
-    }
-
-    public static func plant(_ db: Database, id: ULID) throws -> Plant? {
-        try String.fetchOne(db, sql: "SELECT json FROM plant WHERE id = ?", arguments: [id.rawValue]).map(decode)
-    }
-
-    public static func event(_ db: Database, id: ULID) throws -> Event? {
-        try String.fetchOne(db, sql: "SELECT json FROM event WHERE id = ?", arguments: [id.rawValue]).map(decode)
-    }
-
-    /// A plant's events, newest first. Events on the same day come in the
-    /// order they were recorded, latest first.
-    public static func events(_ db: Database, plant: ULID) throws -> [Event] {
-        try String.fetchAll(
-            db,
-            sql: """
-                SELECT e.json FROM event e JOIN eventPlant ep ON ep.eventId = e.id
-                WHERE ep.plantId = ? ORDER BY e.date DESC, e.id DESC
-                """,
-            arguments: [plant.rawValue]
-        ).map(decode)
-    }
-
-    public static func materials(_ db: Database, kind: MaterialKind? = nil) throws -> [Material] {
-        if let kind {
-            return try String.fetchAll(
-                db, sql: "SELECT json FROM material WHERE kind = ? ORDER BY name, id", arguments: [kind.rawValue]
-            ).map(decode)
-        }
-        return try String.fetchAll(db, sql: "SELECT json FROM material ORDER BY kind, name, id").map(decode)
-    }
-
-    public static func vendors(_ db: Database) throws -> [Vendor] {
-        try String.fetchAll(db, sql: "SELECT json FROM vendor ORDER BY name, id").map(decode)
-    }
-
-    public static func fairs(_ db: Database) throws -> [Fair] {
-        try String.fetchAll(db, sql: "SELECT json FROM fair ORDER BY heldOn DESC, name, id").map(decode)
-    }
-
-    /// How often each material was used on a plant between two dates
-    /// (inclusive), counting an event once however it lists the material.
-    public static func materialUses(
-        _ db: Database, plant: ULID, from start: LocalDate, through end: LocalDate
-    ) throws -> [MaterialUse] {
-        let rows = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT a.materialId, m.name, m.kind, COUNT(DISTINCT e.id) AS uses, MAX(e.date) AS lastUsedOn
-                FROM application a
-                JOIN event e ON e.id = a.eventId
-                JOIN eventPlant ep ON ep.eventId = e.id
-                LEFT JOIN material m ON m.id = a.materialId
-                WHERE ep.plantId = ? AND e.date BETWEEN ? AND ?
-                GROUP BY a.materialId
-                ORDER BY uses DESC, lastUsedOn DESC
-                """,
-            arguments: [plant.rawValue, start.rawValue, end.rawValue]
-        )
-        return rows.compactMap { row in
-            guard let id = ULID(rawValue: row["materialId"]), let last = LocalDate(rawValue: row["lastUsedOn"])
-            else { return nil }
-            let kind: String? = row["kind"]
-            return MaterialUse(
-                materialId: id, name: row["name"], kind: kind.map { MaterialKind(rawValue: $0) }, uses: row["uses"], lastUsedOn: last
-            )
-        }
-    }
-
-    /// How often each active ingredient reached a plant between two dates
-    /// (inclusive), for rotating pesticides by mode of action.
-    public static func ingredientUses(
-        _ db: Database, plant: ULID, from start: LocalDate, through end: LocalDate
-    ) throws -> [IngredientUse] {
-        let rows = try Row.fetchAll(
-            db,
-            sql: """
-                SELECT i.name, MAX(i.racCode) AS racCode, MIN(i.totalUseLimit) AS totalUseLimit,
-                  COUNT(DISTINCT e.id) AS uses, MAX(e.date) AS lastUsedOn
-                FROM application a
-                JOIN ingredient i ON i.materialId = a.materialId
-                JOIN event e ON e.id = a.eventId
-                JOIN eventPlant ep ON ep.eventId = e.id
-                WHERE ep.plantId = ? AND e.date BETWEEN ? AND ?
-                GROUP BY i.name
-                ORDER BY uses DESC, i.name
-                """,
-            arguments: [plant.rawValue, start.rawValue, end.rawValue]
-        )
-        return rows.compactMap { row in
-            guard let last = LocalDate(rawValue: row["lastUsedOn"]) else { return nil }
-            return IngredientUse(
-                name: row["name"], racCode: row["racCode"], totalUseLimit: row["totalUseLimit"], uses: row["uses"],
-                lastUsedOn: last
-            )
-        }
-    }
-
-    private static func decode<T: JSONObjectConvertible>(_ text: String) throws -> T {
-        try T(json: JSONParser.parse(Array(text.utf8)))
-    }
-
-    private static func escapeLike(_ text: String) -> String {
-        var escaped = ""
-        for character in text {
-            if character == "%" || character == "_" || character == "\\" {
-                escaped.append("\\")
-            }
-            escaped.append(character)
-        }
-        return escaped
-    }
-}
-
 /// One row of the plant list.
-public struct PlantSummary: Sendable, Equatable, Identifiable {
+public struct PlantSummary: Sendable, Hashable, Identifiable {
     public let id: ULID
-    public let label: String?
     public let name: String
-    public let genus: String?
+    public let cultivar: String?
+    public let number: String?
     public let status: PlantStatus
-    /// The date of the plant's latest event of any type.
-    public let lastEventOn: LocalDate?
-    /// The plant has changes that are not on GitHub yet.
-    public let hasPendingChanges: Bool
+    public let isBlooming: Bool
+    public let acquiredOn: LocalDate?
+    /// 最終植替日, from the events.
+    public let lastRepottedOn: LocalDate?
+    /// The newest photo of the plant.
+    public let photoId: ULID?
+    /// Everything the search field looks in, normalized.
+    let searchKey: String
+
+    public func matches(_ query: String) -> Bool { SearchText.matches(searchKey, query: query) }
 }
 
-public struct MaterialUse: Sendable, Equatable {
-    public let materialId: ULID
-    /// Nil when the material record is missing.
-    public let name: String?
-    public let kind: MaterialKind?
-    public let uses: Int
-    public let lastUsedOn: LocalDate
+public struct PlantDetail: Sendable, Equatable {
+    public struct Relative: Sendable, Hashable, Identifiable {
+        public let id: ULID
+        public let name: String
+    }
+
+    public let plant: Plant
+    public let acquisition: Acquisition?
+    public let parent: Relative?
+    public let children: [Relative]
+    /// Newest first.
+    public let events: [EventDetail]
+    /// Photos linked to the plant or to its events, newest first.
+    public let photos: [Photo]
+    public let lastRepottedOn: LocalDate?
 }
 
-public struct IngredientUse: Sendable, Equatable {
-    public let name: String
-    public let racCode: String?
-    /// The label limit on uses per year, when any product states one.
-    public let totalUseLimit: Int?
-    public let uses: Int
-    public let lastUsedOn: LocalDate
+public struct EventDetail: Sendable, Equatable, Identifiable {
+    public let event: Event
+    /// How many plants the event is about, this one included.
+    public let plantCount: Int
+    /// For example `ハイポネックス 1000倍`.
+    public let materials: [String]
+    public let photoIds: [ULID]
+
+    public var id: ULID { event.id }
+}
+
+/// An event as the recording screen edits it.
+public struct EventDraft: Sendable, Equatable {
+    public struct MaterialUse: Sendable, Hashable {
+        public var materialId: ULID
+        public var dilution: Int?
+
+        public init(materialId: ULID, dilution: Int? = nil) {
+            self.materialId = materialId
+            self.dilution = dilution
+        }
+    }
+
+    public var event: Event
+    public var plantIds: [ULID]
+    public var materials: [MaterialUse]
+    /// The stored photos to keep.
+    public var photoIds: [ULID]
+    public var newPhotos: [NewPhoto]
+
+    public init(
+        event: Event, plantIds: [ULID], materials: [MaterialUse] = [], photoIds: [ULID] = [], newPhotos: [NewPhoto] = []
+    ) {
+        self.event = event
+        self.plantIds = plantIds
+        self.materials = materials
+        self.photoIds = photoIds
+        self.newPhotos = newPhotos
+    }
+}
+
+/// A photo just picked, not stored yet.
+public struct NewPhoto: Sendable, Hashable, Identifiable {
+    public let id: ULID
+    public let assetId: String?
+    public let takenOn: LocalDate?
+    public let jpeg: Data
+
+    public init(id: ULID = .generate(), assetId: String?, takenOn: LocalDate?, jpeg: Data) {
+        self.id = id
+        self.assetId = assetId
+        self.takenOn = takenOn
+        self.jpeg = jpeg
+    }
+}
+
+/// Values used before, the most used first, so that a shop is always spelled the same.
+public struct Suggestions: Sendable, Equatable {
+    public let shops: [String]
+    public let fairs: [String]
+    public let names: [String]
+}
+
+enum Queries {
+    @Sendable static func summaries(_ db: Database) throws -> [PlantSummary] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT p.id, p.name, p.cultivar, p.number, p.status, p.isBlooming, p.kind, p.note, p.careNote,
+              a.date AS acquiredOn, a.shop, a.fair,
+              (SELECT MAX(e.date) FROM eventPlant ep JOIN event e ON e.id = ep.eventId
+               WHERE ep.plantId = p.id AND e.type = 'repot') AS lastRepottedOn,
+              (SELECT ph.id FROM photo ph
+               WHERE ph.plantId = p.id OR ph.eventId IN (SELECT eventId FROM eventPlant WHERE plantId = p.id)
+               ORDER BY ph.takenOn DESC, ph.id DESC LIMIT 1) AS photoId
+            FROM plant p LEFT JOIN acquisition a ON a.id = p.acquisitionId
+            """)
+        return rows.map { row in
+            let kind: String? = row["kind"]
+            let words: [String?] = [
+                row["name"], row["cultivar"], row["number"], kind, kind.flatMap { PlantKind.named($0)?.title },
+                row["shop"], row["fair"], row["note"], row["careNote"],
+            ]
+            return PlantSummary(
+                id: row["id"], name: row["name"], cultivar: row["cultivar"], number: row["number"],
+                status: row["status"], isBlooming: row["isBlooming"] ?? false, acquiredOn: row["acquiredOn"],
+                lastRepottedOn: row["lastRepottedOn"], photoId: row["photoId"],
+                searchKey: SearchText.normalize(words.compactMap(\.self).joined(separator: "\n"))
+            )
+        }
+    }
+
+    static func detail(_ db: Database, id: ULID) throws -> PlantDetail? {
+        guard let plant = try Plant.fetchOne(db, key: id) else { return nil }
+        let events = try Event.fetchAll(
+            db,
+            sql: """
+                SELECT e.* FROM event e WHERE e.id IN (SELECT eventId FROM eventPlant WHERE plantId = ?)
+                ORDER BY e.date DESC, e.id DESC
+                """,
+            arguments: [id]
+        )
+        return try PlantDetail(
+            plant: plant,
+            acquisition: plant.acquisitionId.flatMap { try Acquisition.fetchOne(db, key: $0) },
+            parent: plant.parentId.flatMap { try relatives(db, "id = ?", $0).first },
+            children: relatives(db, "parentId = ?", id),
+            events: events.map { try eventDetail(db, $0) },
+            photos: Photo.fetchAll(
+                db,
+                sql: """
+                    SELECT * FROM photo
+                    WHERE plantId = ? OR eventId IN (SELECT eventId FROM eventPlant WHERE plantId = ?)
+                    ORDER BY takenOn DESC, id DESC
+                    """,
+                arguments: [id, id]
+            ),
+            lastRepottedOn: events.first { $0.type == .repot }?.date
+        )
+    }
+
+    private static func relatives(_ db: Database, _ condition: String, _ id: ULID) throws -> [PlantDetail.Relative] {
+        try Row.fetchAll(db, sql: "SELECT id, name, number FROM plant WHERE \(condition) ORDER BY rowid", arguments: [id])
+            .map { row in
+                let number: String? = row["number"]
+                let name: String = row["name"]
+                return PlantDetail.Relative(id: row["id"], name: number.map { "\(name) \($0)" } ?? name)
+            }
+    }
+
+    private static func eventDetail(_ db: Database, _ event: Event) throws -> EventDetail {
+        try EventDetail(
+            event: event,
+            plantCount: Int.fetchOne(
+                db, sql: "SELECT COUNT(*) FROM eventPlant WHERE eventId = ?", arguments: [event.id]
+            ) ?? 0,
+            materials: Row.fetchAll(
+                db,
+                sql: """
+                    SELECT m.name, em.dilution FROM eventMaterial em JOIN material m ON m.id = em.materialId
+                    WHERE em.eventId = ? ORDER BY em.rowid
+                    """,
+                arguments: [event.id]
+            ).map { row in
+                let dilution: Int? = row["dilution"]
+                let name: String = row["name"]
+                return dilution.map { "\(name) \($0)倍" } ?? name
+            },
+            photoIds: ULID.fetchAll(db, sql: "SELECT id FROM photo WHERE eventId = ? ORDER BY rowid", arguments: [event.id])
+        )
+    }
+
+    static func draft(_ db: Database, event id: ULID) throws -> EventDraft? {
+        guard let event = try Event.fetchOne(db, key: id) else { return nil }
+        return try EventDraft(
+            event: event,
+            plantIds: ULID.fetchAll(
+                db, sql: "SELECT plantId FROM eventPlant WHERE eventId = ? ORDER BY rowid", arguments: [id]
+            ),
+            materials: EventMaterial.fetchAll(
+                db, sql: "SELECT * FROM eventMaterial WHERE eventId = ? ORDER BY rowid", arguments: [id]
+            ).map { EventDraft.MaterialUse(materialId: $0.materialId, dilution: $0.dilution) },
+            photoIds: ULID.fetchAll(db, sql: "SELECT id FROM photo WHERE eventId = ? ORDER BY rowid", arguments: [id])
+        )
+    }
+
+    @Sendable static func materials(_ db: Database) throws -> [Material] {
+        try Material.fetchAll(db, sql: "SELECT * FROM material ORDER BY kind, name, id")
+    }
+
+    @Sendable static func suggestions(_ db: Database) throws -> Suggestions {
+        func values(_ column: String, of table: String) throws -> [String] {
+            try String.fetchAll(db, sql: """
+                SELECT \(column) FROM \(table) WHERE \(column) IS NOT NULL
+                GROUP BY \(column) ORDER BY COUNT(*) DESC, \(column)
+                """)
+        }
+        return try Suggestions(
+            shops: values("shop", of: "acquisition"), fairs: values("fair", of: "acquisition"),
+            names: values("name", of: "plant")
+        )
+    }
+}
+
+/// How the list is ordered.
+public enum PlantSort: String, CaseIterable, Sendable, Identifiable {
+    case name
+    case newest
+    case oldestRepot
+
+    public var id: Self { self }
+
+    public var title: String {
+        switch self {
+        case .name: "名前"
+        case .newest: "入手日が新しい順"
+        case .oldestRepot: "植え替えが古い順"
+        }
+    }
+
+    /// Plants with no date come last.
+    public func sorted(_ plants: [PlantSummary]) -> [PlantSummary] {
+        plants.sorted { a, b in
+            switch self {
+            case .name: break
+            case .newest:
+                if a.acquiredOn != b.acquiredOn {
+                    guard let x = a.acquiredOn else { return false }
+                    guard let y = b.acquiredOn else { return true }
+                    return x > y
+                }
+            case .oldestRepot:
+                if a.lastRepottedOn != b.lastRepottedOn {
+                    guard let x = a.lastRepottedOn else { return false }
+                    guard let y = b.lastRepottedOn else { return true }
+                    return x < y
+                }
+            }
+            if a.name != b.name { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
+            let numbers = (a.number ?? "").localizedStandardCompare(b.number ?? "")
+            return numbers == .orderedSame ? a.id < b.id : numbers == .orderedAscending
+        }
+    }
 }

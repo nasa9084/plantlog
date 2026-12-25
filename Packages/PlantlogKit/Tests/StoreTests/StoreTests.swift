@@ -1,292 +1,205 @@
 import Domain
 import Foundation
 import GRDB
-import Store
 import Testing
 
-enum Sample {
-    static let plantA = Plant(
-        id: ulid("01JT0PP4G05MPBXCF2XB0M392T"), name: "モンステラ", label: "P-001", genus: "Monstera",
-        acquisition: Acquisition(date: day("2025-04-29"), method: .purchase, price: Money(amount: 1000)),
-        tags: ["アロイド"]
-    )
-    static let plantB = Plant(
-        id: ulid("01KR8N8N80W0T72VDHMKJT146H"), name: "ステファニア", label: "P-002", genus: "Stephania",
-        tags: ["塊根"]
-    )
-    static let fertilizer = Material(id: ulid("01KQHPHXG0V8C9XA0E5SS6X5RQ"), kind: .fertilizer, name: "液肥")
-    static let pesticide = Material(
-        id: ulid("01KQHPV2F0Q7FC8RJ8BGNJX3HP"), kind: .pesticide, name: "殺ダニ剤",
-        ingredients: [Ingredient(name: "成分X", racCode: "UN", totalUseLimit: 5)]
-    )
-    static let fertilize = Event(
-        id: ulid("01KT05YX60672V5YVA7AEFBATQ"), type: .fertilize, date: day("2026-06-01"),
-        plantIds: [plantA.id, plantB.id], applications: [Application(materialId: fertilizer.id, dilution: 1000)]
-    )
-    static let spray = Event(
-        id: ulid("01M38FZXRRRS1D4KHQAT16JSQK"), type: .pesticide, date: day("2026-09-24"), plantIds: [plantA.id],
-        applications: [Application(materialId: pesticide.id, dilution: 1000)], targetPests: ["ハダニ"]
-    )
+@testable import Store
 
-    static let records: [Domain.Record] = [
-        .plant(plantA), .plant(plantB), .material(fertilizer), .material(pesticide), .event(fertilize), .event(spray),
-    ]
-
-    static func file(_ record: Domain.Record) -> RemoteFile {
-        RemoteFile(path: record.path, blobSHA: "sha-" + record.id.rawValue, bytes: record.encoded())
-    }
-
-    /// A store that has pulled the sample records as commit c1.
-    static func pulledStore() throws -> Store {
-        let store = try Store.inMemory()
-        try store.applyPull(head: "c1", etag: "etag-1", changed: records.map(file), removed: [])
-        return store
-    }
-}
-
-func ulid(_ text: String) -> ULID {
-    guard let id = ULID(rawValue: text) else { fatalError("bad ULID \(text)") }
-    return id
-}
-
-func day(_ text: String) -> LocalDate {
-    guard let date = LocalDate(rawValue: text) else { fatalError("bad date \(text)") }
-    return date
-}
+func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
 
 @Suite struct StoreTests {
-    @Test func startsEmpty() throws {
-        let store = try Store.inMemory()
-        #expect(try store.syncState().headCommit == nil)
-        #expect(try store.read { try Queries.plantSummaries($0) }.isEmpty)
-        #expect(try store.pendingChanges().isEmpty)
+    let store: Store
+
+    init() throws { store = try Store.inMemory() }
+
+    private func add(_ name: String) throws -> ULID {
+        try store.addPlants(Plant(name: name), acquisition: Acquisition())[0].id
     }
 
-    @Test func pullFillsTheQueryTables() throws {
-        let store = try Sample.pulledStore()
-        let state = try store.syncState()
-        #expect(state.headCommit == "c1")
-        #expect(state.refETag == "etag-1")
-        #expect(state.syncedAt != nil)
-
-        let plants = try store.read { try Queries.plantSummaries($0) }
-        #expect(plants.map(\.label) == ["P-001", "P-002"])
-        #expect(plants[0].lastEventOn == day("2026-09-24"))
-        #expect(plants[1].lastEventOn == day("2026-06-01"))
-        #expect(plants.allSatisfy { !$0.hasPendingChanges })
-
-        #expect(try store.read { try Queries.plant($0, id: Sample.plantA.id) } == Sample.plantA)
-        #expect(try store.read { try Queries.events($0, plant: Sample.plantA.id) } == [Sample.spray, Sample.fertilize])
-        #expect(try store.read { try Queries.materials($0, kind: .pesticide) } == [Sample.pesticide])
-        #expect(try store.remoteBlobSHAs().count == Sample.records.count)
-        #expect(try store.syncProblems().isEmpty)
-    }
-
-    @Test func enqueuedChangesShowAtOnce() throws {
-        let store = try Sample.pulledStore()
-        let water = Event(type: .water, date: day("2026-09-25"), plantIds: [Sample.plantA.id])
-        var renamed = Sample.plantA
-        renamed.name = "モンステラ・アダンソニー"
-        try store.enqueue([
-            try #require(Change.edit(from: .plant(Sample.plantA), to: .plant(renamed))), .create(.event(water)),
-        ])
-
-        let plants = try store.read { try Queries.plantSummaries($0) }
-        #expect(plants[0].name == "モンステラ・アダンソニー")
-        #expect(plants[0].hasPendingChanges)
-        #expect(plants[0].lastEventOn == day("2026-09-25"))
-        #expect(!plants[1].hasPendingChanges)
-        #expect(try store.read { try Queries.events($0, plant: Sample.plantA.id) }.first == water)
-
-        let pending = try store.pendingChanges()
-        #expect(pending.count == 2)
-        #expect(pending[0].seq < pending[1].seq)
-        #expect(pending[1].change == .create(.event(water)))
-        #expect(store.remoteRecords[RecordRef(.plant, Sample.plantA.id)] == .plant(Sample.plantA))
-    }
-
-    @Test func statusEventChangesTheListBeforePush() throws {
-        let store = try Sample.pulledStore()
-        let died = Event(
-            type: .status, date: day("2026-09-25"), plantIds: [Sample.plantB.id], statusChange: StatusChange(to: .dead)
-        )
-        try store.enqueue([.create(.event(died))])
-        let dead = try store.read { try Queries.plantSummaries($0, status: .dead) }
-        #expect(dead.map(\.id) == [Sample.plantB.id])
-        #expect(dead[0].hasPendingChanges)
-    }
-
-    @Test func deletedRecordLeavesTheListAtOnce() throws {
-        let store = try Sample.pulledStore()
-        try store.enqueue([.delete(RecordRef(.event, Sample.spray.id), base: Domain.Record.event(Sample.spray).json)])
-        #expect(try store.read { try Queries.events($0, plant: Sample.plantA.id) } == [Sample.fertilize])
-        #expect(try store.read { try Queries.event($0, id: Sample.spray.id) } == nil)
-    }
-
-    @Test func finishedPushMovesTheCopyForward() throws {
-        let store = try Sample.pulledStore()
-        var renamed = Sample.plantA
-        renamed.name = "モンステラ・アダンソニー"
-        try store.enqueue([try #require(Change.edit(from: .plant(Sample.plantA), to: .plant(renamed)))])
-        let pending = try store.pendingChanges()
-        let result = store.remoteRecords.applying(pending.map(\.change))
-        let written = result.fileChanges.compactMap { path, change -> RemoteFile? in
-            guard case .write(let bytes) = change else { return nil }
-            return RemoteFile(path: path, blobSHA: "sha-new", bytes: bytes)
+    /// What iCloud sync through SQLiteData asks of every table.
+    @Test func tablesAreReadyForSync() throws {
+        try store.database.read { db in
+            let tables = try String.fetchAll(
+                db, sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%grdb%'"
+            )
+            #expect(tables.count == 9)
+            for table in tables {
+                #expect(try db.primaryKey(table).columns.count == 1, "\(table)")
+                for index in try db.indexes(on: table) where index.isUnique {
+                    #expect(try index.columns == db.primaryKey(table).columns, "\(table)")
+                }
+            }
         }
-
-        try store.finishPush(
-            commit: "c2", written: written, throughSeq: try #require(pending.last).seq, conflicts: result.conflicts
-        )
-        #expect(try store.pendingChanges().isEmpty)
-        #expect(try store.syncState().headCommit == "c2")
-        #expect(try store.remoteBlobSHAs()["plants/01JT0PP4G05MPBXCF2XB0M392T.json"] == "sha-new")
-        #expect(store.remoteRecords[RecordRef(.plant, Sample.plantA.id)] == .plant(renamed))
-        let plants = try store.read { try Queries.plantSummaries($0) }
-        #expect(plants[0].name == "モンステラ・アダンソニー")
-        #expect(!plants[0].hasPendingChanges)
     }
 
-    @Test func keepsTheConflictLog() throws {
-        let store = try Sample.pulledStore()
-        let conflict = Conflict(
-            record: RecordRef(.plant, Sample.plantA.id), field: ["name"], lost: .string("Mac"), kept: .string("iPhone")
-        )
-        try store.finishPush(commit: nil, throughSeq: 0, conflicts: [conflict], at: Date(timeIntervalSince1970: 100))
-        let log = try store.conflictLog()
-        #expect(log.map(\.conflict) == [conflict])
-        #expect(log[0].commit == nil)
-        #expect(log[0].occurredAt == Date(timeIntervalSince1970: 100))
-        try store.clearConflictLog()
-        #expect(try store.conflictLog().isEmpty)
+    @Test func severalPlantsFromOnePurchase() throws {
+        let purchase = Acquisition(date: day("2026-07-04"), shop: "見本園芸", total: 1540, quantity: 5, bonus: 1)
+        let plants = try store.addPlants(Plant(name: "見本"), acquisition: purchase, count: 6)
+        #expect(plants.map(\.number) == ["1", "2", "3", "4", "5", "6"])
+        #expect(Set(plants.map(\.acquisitionId)) == [purchase.id])
+        let more = try store.addPlants(Plant(name: "見本"), acquisition: Acquisition(), count: 2)
+        #expect(more.map(\.number) == ["7", "8"])
+        #expect(more[0].acquisitionId == nil)
     }
 
-    @Test func remembersThePushInFlight() throws {
-        let store = try Sample.pulledStore()
-        try store.enqueue([.create(.vendor(Vendor(name: "園芸店")))])
-        try store.enqueue([.create(.vendor(Vendor(name: "別の店")))])
-        let first = try #require(try store.pendingChanges().first)
-        let conflict = Conflict(record: RecordRef(.plant, Sample.plantA.id), field: [], lost: .null, kept: nil)
-        let push = InFlightPush(pushID: "01M3C0000000000000000PUSH1", throughSeq: first.seq, conflicts: [conflict])
+    @Test func oneEventForSeveralPlants() throws {
+        let a = try add("A"), b = try add("B"), c = try add("C")
+        let feed = Material(kind: .liquid, name: "液肥見本")
+        try store.save(feed)
+        let event = Event(type: .fertilize, date: day("2026-10-01"), note: "薄め")
+        try store.save(EventDraft(
+            event: event, plantIds: [a, b], materials: [.init(materialId: feed.id, dilution: 1000)],
+            newPhotos: [NewPhoto(assetId: "x/L0/001", takenOn: day("2026-10-01"), jpeg: Data([1]))]
+        ))
+        let detail = try #require(try store.detail(a))
+        #expect(detail.events.map(\.plantCount) == [2])
+        #expect(detail.events[0].materials == ["液肥見本 1000倍"])
+        #expect(detail.photos.count == 1)
+        #expect(try store.thumbnail(detail.photos[0].id) == Data([1]))
+        #expect(try store.detail(c)?.events.isEmpty == true)
 
-        try store.beginPush(push)
-        #expect(try store.inFlightPush() == push)
-
-        try store.confirmPush(push, commit: "c2")
-        #expect(try store.inFlightPush() == nil)
-        #expect(try store.pendingChanges().count == 1)
-        #expect(try store.conflictLog().map(\.commit) == ["c2"])
-
-        try store.beginPush(push)
-        try store.abandonPush()
-        #expect(try store.inFlightPush() == nil)
-        #expect(try store.pendingChanges().count == 1)
+        // Move it from A to C, change the type and drop the photo
+        var draft = try #require(try store.eventDraft(event.id))
+        #expect(draft.plantIds == [a, b])
+        draft.plantIds = [b, c]
+        draft.event.type = .observe
+        draft.photoIds = []
+        try store.save(draft)
+        #expect(try store.detail(a)?.events.isEmpty == true)
+        let moved = try #require(try store.detail(c)?.events.first)
+        #expect(moved.materials.isEmpty)
+        #expect(moved.photoIds.isEmpty)
+        #expect(try store.backup().thumbnails.isEmpty)
     }
 
-    @Test func unreadableFilesBecomeSyncProblems() throws {
-        let store = try Sample.pulledStore()
-        let broken = RemoteFile(path: "plants/01M3B00000000000000000BAD1.json", blobSHA: "bad", bytes: Array("{".utf8))
-        let stray = RemoteFile(path: "plants/notes.txt", blobSHA: "txt", bytes: Array("memo".utf8))
-        try store.applyPull(head: "c2", etag: nil, changed: [broken, stray], removed: [])
-        #expect(try store.syncProblems().map(\.path) == [broken.path, stray.path])
-        #expect(try store.read { try Queries.plantSummaries($0) }.count == 2)
-
-        // Fixed on the Mac: the next pull brings a readable file.
-        let fixed = Plant(id: ulid("01M3B00000000000000000BAD1"), name: "直した鉢")
-        try store.applyPull(
-            head: "c3", etag: nil, changed: [Sample.file(.plant(fixed))], removed: [stray.path]
-        )
-        #expect(try store.syncProblems().isEmpty)
-        #expect(try store.read { try Queries.plantSummaries($0) }.count == 3)
-    }
-
-    @Test func pullFollowsAnEventToAnotherMonth() throws {
-        let store = try Sample.pulledStore()
-        var moved = Sample.spray
-        moved.date = day("2026-10-01")
-        try store.applyPull(
-            head: "c2", etag: nil, changed: [Sample.file(.event(moved))], removed: [Domain.Record.event(Sample.spray).path]
-        )
-        #expect(try store.read { try Queries.event($0, id: Sample.spray.id) }?.date == day("2026-10-01"))
-        let shas = try store.remoteBlobSHAs()
-        #expect(shas["events/2026/10/01M38FZXRRRS1D4KHQAT16JSQK.json"] != nil)
-        #expect(shas["events/2026/09/01M38FZXRRRS1D4KHQAT16JSQK.json"] == nil)
-    }
-
-    @Test func pullRemovesDeletedRecords() throws {
-        let store = try Sample.pulledStore()
-        try store.applyPull(head: "c2", etag: nil, changed: [], removed: [Domain.Record.plant(Sample.plantB).path])
-        #expect(try store.read { try Queries.plantSummaries($0) }.map(\.id) == [Sample.plantA.id])
-    }
-
-    @Test func searchesNamesLabelsAndTags() throws {
-        let store = try Sample.pulledStore()
-        func search(_ text: String) throws -> [String?] {
-            try store.read { try Queries.plantSummaries($0, search: text) }.map(\.label)
+    @Test func eventsAreNewestFirst() throws {
+        let id = try add("A")
+        for (type, date) in [(EventType.repot, "2025-04-01"), (.water, "2026-10-02"), (.repot, "2026-04-01")] {
+            try store.save(EventDraft(event: Event(type: type, date: day(date)), plantIds: [id]))
         }
-        #expect(try search("塊根") == ["P-002"])
-        #expect(try search("mon") == ["P-001"])
-        #expect(try search("P-00") == ["P-001", "P-002"])
-        #expect(try search("%").isEmpty)
-        #expect(try search("  ") == ["P-001", "P-002"])
+        let detail = try #require(try store.detail(id))
+        #expect(detail.events.map(\.event.date.rawValue) == ["2026-10-02", "2026-04-01", "2025-04-01"])
+        #expect(detail.lastRepottedOn == day("2026-04-01"))
+        #expect(try store.summaries()[0].lastRepottedOn == day("2026-04-01"))
     }
 
-    @Test func countsMaterialAndIngredientUses() throws {
-        let store = try Sample.pulledStore()
-        let second = Event(
-            type: .pesticide, date: day("2026-09-30"), plantIds: [Sample.plantA.id],
-            applications: [Application(materialId: Sample.pesticide.id, dilution: 1000)]
-        )
-        try store.enqueue([.create(.event(second))])
-        let uses = try store.read {
-            try Queries.materialUses($0, plant: Sample.plantA.id, from: day("2026-01-01"), through: day("2026-12-31"))
-        }
-        #expect(uses.map(\.name) == ["殺ダニ剤", "液肥"])
-        #expect(uses.map(\.uses) == [2, 1])
-        #expect(uses[0].lastUsedOn == day("2026-09-30"))
+    @Test func diedEventDecidesTheStatus() throws {
+        let id = try add("A")
+        let event = Event(type: .died, date: day("2026-10-01"))
+        try store.save(EventDraft(event: event, plantIds: [id]))
+        #expect(try store.summaries()[0].status == .dead)
+        try store.deleteEvent(event.id)
+        #expect(try store.summaries()[0].status == .alive)
+    }
 
-        let ingredients = try store.read {
-            try Queries.ingredientUses($0, plant: Sample.plantA.id, from: day("2026-09-01"), through: day("2026-09-30"))
-        }
-        #expect(ingredients.map(\.name) == ["成分X"])
-        #expect(ingredients.map(\.uses) == [2])
-        #expect(ingredients[0].totalUseLimit == 5)
+    @Test func anOlderEventDoesNotOverrideTheState() throws {
+        let id = try add("A")
+        try store.save(EventDraft(event: Event(type: .bloomEnd, date: day("2026-10-20")), plantIds: [id]))
+        try store.save(EventDraft(event: Event(type: .bloom, date: day("2026-10-01")), plantIds: [id]))
+        #expect(try store.detail(id)?.plant.isBlooming == false)
+    }
+
+    @Test func stateChangesInOneTap() throws {
+        let id = try add("A")
+        let today = day("2026-12-26")
+        // The first record is only what it looks like now
+        try store.setBlooming(false, plant: id, today: today)
+        #expect(try store.detail(id)?.events.isEmpty == true)
+        // A change becomes an event
+        try store.setBlooming(true, plant: id, today: today)
+        #expect(try store.detail(id)?.events.map(\.event.type) == [.bloom])
+        // A slip of the finger leaves nothing behind
+        try store.setBlooming(false, plant: id, today: today)
+        #expect(try store.detail(id)?.events.isEmpty == true)
+        #expect(try store.detail(id)?.plant.isBlooming == false)
+        // Another day it is a change again
+        try store.setBlooming(true, plant: id, today: today)
+        try store.setBlooming(false, plant: id, today: day("2027-01-10"))
+        #expect(try store.detail(id)?.events.map(\.event.type) == [.bloomEnd, .bloom])
+        try store.setHasLeaves(false, plant: id, today: today)
+        try store.setPlace(.unheated, plant: id)
+        let plant = try #require(try store.detail(id)?.plant)
+        #expect(plant.hasLeaves == false && plant.isBlooming == false && plant.place == .unheated)
+    }
+
+    @Test func deletingAPlant() throws {
+        let a = try add("A")
+        let b = try store.addPlants(Plant(name: "B", parentId: a), acquisition: Acquisition())[0].id
+        #expect(try store.detail(a)?.children.map(\.id) == [b])
+        try store.save(EventDraft(event: Event(type: .water, date: day("2026-10-01")), plantIds: [a, b]))
+        try store.save(EventDraft(event: Event(type: .repot, date: day("2026-10-01")), plantIds: [a]))
+        try store.deletePlant(a)
+        #expect(try store.detail(b)?.plant.parentId == nil)
+        #expect(try store.backup().events.map(\.type) == [.water])
+    }
+
+    @Test func editingAPlant() throws {
+        let id = try add("A")
+        var plant = try #require(try store.detail(id)?.plant)
+        plant.cultivar = "見本錦"
+        try store.updatePlant(plant, acquisition: Acquisition(shop: "見本園芸"))
+        #expect(try store.detail(id)?.acquisition?.shop == "見本園芸")
+        #expect(try store.suggestions().shops == ["見本園芸"])
+        #expect(try store.summaries()[0].matches("見本錦 園芸"))
+        try store.updatePlant(plant, acquisition: nil)
+        #expect(try store.backup().acquisitions.isEmpty)
+    }
+
+    @Test func sorting() throws {
+        try store.addPlants(Plant(name: "B"), acquisition: Acquisition(date: day("2026-01-01")))
+        try store.addPlants(Plant(name: "A"), acquisition: Acquisition())
+        try store.addPlants(Plant(name: "C"), acquisition: Acquisition(date: day("2026-05-01")), count: 11)
+        let plants = try store.summaries()
+        #expect(PlantSort.name.sorted(plants).map(\.name).prefix(3) == ["A", "B", "C"])
+        #expect(PlantSort.name.sorted(plants).suffix(2).map(\.number) == ["10", "11"])
+        #expect(PlantSort.newest.sorted(plants).first?.name == "C")
+        #expect(PlantSort.newest.sorted(plants).last?.name == "A")
+    }
+
+    @Test func updatesFollowChanges() async throws {
+        var updates = store.summaryUpdates().makeAsyncIterator()
+        #expect(try await updates.next()?.isEmpty == true)
+        _ = try add("A")
+        #expect(try await updates.next()?.map(\.name) == ["A"])
     }
 }
 
-@Suite struct StoreFileTests {
-    let directory = FileManager.default.temporaryDirectory.appending(path: "plantlog-store-\(UUID().uuidString)")
+@Suite struct BackupTests {
+    @Test func roundTrip() throws {
+        let store = try Store.inMemory()
+        let parent = try store.addPlants(Plant(name: "親"), acquisition: Acquisition(shop: "見本園芸"))[0]
+        let child = try store.addPlants(Plant(name: "子", parentId: parent.id, place: .outdoor), acquisition: Acquisition())[0]
+        // A plant that points at one stored after it
+        var first = parent
+        first.parentId = child.id
+        try store.updatePlant(first, acquisition: Acquisition(shop: "見本園芸"))
+        let feed = Material(kind: .tonic, name: "活力剤見本")
+        try store.save(feed)
+        try store.save(EventDraft(
+            event: Event(type: .water, date: day("2026-10-01")), plantIds: [parent.id, child.id],
+            materials: [.init(materialId: feed.id)],
+            newPhotos: [NewPhoto(assetId: nil, takenOn: nil, jpeg: Data([1, 2, 3]))]
+        ))
+        _ = try store.importNotion(csv: Data("名前,状態\n取り込み,☆".utf8))
 
-    @Test func reopeningKeepsTheCopyAndTheOutbox() throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
-        do {
-            let store = try Store(directory: directory)
-            try store.applyPull(head: "c1", etag: "e1", changed: Sample.records.map(Sample.file), removed: [])
-            try store.enqueue([.create(.vendor(Vendor(name: "園芸店")))])
-        }
-        let store = try Store(directory: directory)
-        #expect(try store.syncState().headCommit == "c1")
-        #expect(try store.pendingChanges().count == 1)
-        #expect(try store.read { try Queries.vendors($0) }.map(\.name) == ["園芸店"])
-        #expect(try store.read { try Queries.plantSummaries($0) }.count == 2)
+        let backup = try store.backup()
+        let other = try Store.inMemory()
+        try other.addPlants(Plant(name: "消える"), acquisition: Acquisition())
+        try other.restore(Backup(json: backup.json()))
+        #expect(try other.backup() == backup)
     }
 
-    @Test func cacheFromAnotherVersionIsEmptiedButTheOutboxStays() throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
-        do {
-            let store = try Store(directory: directory)
-            try store.applyPull(head: "c1", etag: "e1", changed: Sample.records.map(Sample.file), removed: [])
-            try store.enqueue([.create(.vendor(Vendor(name: "園芸店")))])
-        }
-        do {
-            let cache = try DatabaseQueue(path: directory.appending(path: "cache.sqlite").path(percentEncoded: false))
-            try cache.write { try $0.execute(sql: "PRAGMA user_version = 99") }
-        }
-        let store = try Store(directory: directory)
-        #expect(try store.syncState().headCommit == nil)
-        #expect(try store.remoteBlobSHAs().isEmpty)
-        #expect(try store.pendingChanges().count == 1)
-        // The new vendor needs no commit to show.
-        #expect(try store.read { try Queries.vendors($0) }.map(\.name) == ["園芸店"])
+    @Test func otherFiles() throws {
+        #expect(throws: Backup.ReadError.notABackup) { try Backup(json: Data("{}".utf8)) }
+        #expect(throws: Backup.ReadError.newer) { try Backup(json: Data(#"{"app":"plantlog","version":99}"#.utf8)) }
+    }
+
+    @Test func aBrokenBackupChangesNothing() throws {
+        let store = try Store.inMemory()
+        try store.addPlants(Plant(name: "残る"), acquisition: Acquisition())
+        var backup = try store.backup()
+        backup.eventPlants = [EventPlant(eventId: .generate(), plantId: .generate())]
+        #expect(throws: (any Error).self) { try store.restore(backup) }
+        #expect(try store.summaries().map(\.name) == ["残る"])
     }
 }
