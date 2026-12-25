@@ -102,7 +102,7 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
     @Test func stateChangesInOneTap() throws {
         let id = try add("A")
         let today = day("2026-12-26")
-        // The first record is only what it looks like now
+        // No flowers is the usual state, not a change
         try store.setBlooming(false, plant: id, today: today)
         #expect(try store.detail(id)?.events.isEmpty == true)
         // A change becomes an event
@@ -117,6 +117,8 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         try store.setBlooming(false, plant: id, today: day("2027-01-10"))
         #expect(try store.detail(id)?.events.map(\.event.type) == [.bloomEnd, .bloom])
         try store.setHasLeaves(false, plant: id, today: today)
+        // Losing the leaves is a change even when nothing was recorded before
+        #expect(try store.detail(id)?.events.contains { $0.event.type == .leafDrop } == true)
         try store.setPlace(.unheated, plant: id)
         let plant = try #require(try store.detail(id)?.plant)
         #expect(plant.hasLeaves == false && plant.isBlooming == false && plant.place == .unheated)

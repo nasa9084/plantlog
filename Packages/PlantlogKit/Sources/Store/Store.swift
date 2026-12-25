@@ -124,22 +124,22 @@ public final class Store: Sendable {
     }
 
     public func setBlooming(_ isBlooming: Bool, plant: ULID, today: LocalDate) throws {
-        try setState(isBlooming ? .bloom : .bloomEnd, isFirst: { $0.isBlooming == nil }, plant: plant, today: today)
+        try setState(isBlooming ? .bloom : .bloomEnd, isUsual: { $0.isBlooming == nil && !isBlooming }, plant: plant, today: today)
     }
 
     public func setHasLeaves(_ hasLeaves: Bool, plant: ULID, today: LocalDate) throws {
-        try setState(hasLeaves ? .leafOut : .leafDrop, isFirst: { $0.hasLeaves == nil }, plant: plant, today: today)
+        try setState(hasLeaves ? .leafOut : .leafDrop, isUsual: { $0.hasLeaves == nil && hasLeaves }, plant: plant, today: today)
     }
 
-    /// Records a change seen today. The first time only sets the state, because
-    /// nobody knows when it began. Tapping back on the same day takes the
+    /// Records a change seen today. A first record of the usual state (leaves,
+    /// no flowers) is no change, so it makes no event. Tapping back on the same day takes the
     /// event away again instead of adding the opposite one.
     private func setState(
-        _ type: EventType, isFirst: @Sendable (Plant) -> Bool, plant id: ULID, today: LocalDate
+        _ type: EventType, isUsual: @Sendable (Plant) -> Bool, plant id: ULID, today: LocalDate
     ) throws {
         try database.write { db in
             guard var plant = try Plant.fetchOne(db, key: id) else { return }
-            if isFirst(plant) {
+            if isUsual(plant) {
                 plant.apply(type)
                 try plant.update(db)
                 return
