@@ -2,7 +2,7 @@
 
 植物の台帳のiOSアプリ（iOS 26以上）。株ごとに、入手の情報、植え替えや施肥などの出来事、写真を記録する。記録は端末のSQLite 1つに持ち、通信はしない。
 
-名前とバンドルIDは仮のもの。何を作るか、どの順番で作るかは[検討資料](https://claude.ai/artifact/WBtersFtUZcCjHYVJvTS1S)にある。いまは段階1（3画面とNotionからの取り込み）で、Notionの表が正本。
+名前とバンドルIDは仮のもので、決まったら`project.yml`の`APP_DISPLAY_NAME`と`APP_BUNDLE_ID`を直す。何を作るか、どの順番で作るかは[検討資料](https://claude.ai/artifact/WBtersFtUZcCjHYVJvTS1S)にある。いまは段階1（3画面とNotionからの取り込み）で、Notionの表が正本。
 
 ## 構成
 
@@ -36,3 +36,10 @@ swift test --package-path Packages/PlantlogKit
 ```
 
 macOSでもLinuxでも動く（Linuxでは`libsqlite3-dev`が要る）。画面のテストは、アプリの中身を変えたPRのときだけMacで動き、画像を成果物`screens`に残す。
+
+## TestFlight
+
+Actionsの「Upload to TestFlight」を、mainで手動で動かす。要るものは次のとおりで、鍵が足りなければ何もせずに終わる。
+
+- App Store Connectに登録したアプリ（`APP_BUNDLE_ID`と同じバンドルID）
+- GitHubのEnvironment「testflight」（mainだけに絞る）のシークレット`ASC_KEY_ID`、`ASC_ISSUER_ID`、`ASC_KEY_P8`
