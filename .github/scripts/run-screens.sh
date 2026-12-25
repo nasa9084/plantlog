@@ -27,7 +27,9 @@ if [ -d build/screens.xcresult ]; then
     jq -r '.[].attachments[] | [.exportedFileName, .suggestedHumanReadableName] | @tsv' build/attachments/manifest.json \
       | while IFS=$'\t' read -r file name; do
           base="${name%%_*}"
-          cp "build/attachments/$file" "build/screens/${base%.*}.${file##*.}"
+          # Xcode adds attachments of its own for failures, with names that cannot be uploaded
+          base=$(printf '%s' "${base%.*}" | tr -d '":<>|*?/`')
+          cp "build/attachments/$file" "build/screens/$base.${file##*.}"
         done
   fi
 fi

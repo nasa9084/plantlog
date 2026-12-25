@@ -39,7 +39,8 @@ struct PlantListView: View {
         @Bindable var model = model
         let shown = shown
         NavigationStack {
-            List(selection: $selection) {
+            // With a selection, a tap on a row would select it instead of opening the plant
+            List(selection: editMode.isEditing ? $selection : nil) {
                 ForEach(shown) { plant in
                     NavigationLink(value: plant.id) { PlantRow(plant: plant, sort: sort) }
                         .swipeActions(edge: .leading) {

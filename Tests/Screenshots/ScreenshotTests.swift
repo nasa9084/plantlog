@@ -11,7 +11,8 @@ final class ScreenshotTests: XCTestCase {
     private func launch(_ arguments: String...) {
         app.launchArguments = ["-PlantlogDemo", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"] + arguments
         app.launch()
-        XCTAssertTrue(plant("モンステラ").waitForExistence(timeout: 30), "一覧が出ない")
+        // The first row: with large text the others are below the edge
+        XCTAssertTrue(plant("アガベ").waitForExistence(timeout: 30), "一覧が出ない")
     }
 
     private func plant(_ name: String) -> XCUIElement {
@@ -80,7 +81,7 @@ final class ScreenshotTests: XCTestCase {
     func testLargeText() {
         launch("-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL")
         snapshot("09-large-list")
-        plant("モンステラ").tap()
+        plant("アガベ").tap()
         XCTAssertTrue(app.buttons["編集"].firstMatch.waitForExistence(timeout: 10))
         sleep(1)
         snapshot("10-large-plant")
