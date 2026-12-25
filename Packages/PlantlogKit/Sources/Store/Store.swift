@@ -1,345 +1,280 @@
 import Domain
 import Foundation
 import GRDB
-import Synchronization
 
-/// The app's local data: a disposable copy of the data repository and an
-/// outbox of changes that have not reached GitHub yet.
-///
-/// - `cache.sqlite` holds every record file of the last synced commit (path,
-///   blob SHA, bytes) and query tables for the screens. The query tables show
-///   the records as they will be once the outbox is pushed. Deleting the file
-///   is always safe: the next pull fills it again.
-/// - `outbox.sqlite` holds the pending changes and the conflict log, and is
-///   never deleted.
+/// Reads and writes the plant log. Screens follow it with the `...Updates`
+/// streams, which send the current value and then every change.
 public final class Store: Sendable {
-    let cache: any DatabaseWriter
-    let outbox: any DatabaseWriter
-    private let state: Mutex<ViewState>
+    let database: any DatabaseWriter
 
-    struct ViewState {
-        /// The records of the last synced commit.
-        var remote: RecordSet
-        /// `remote` with the outbox applied: what the query tables show.
-        var effective: RecordSet
+    init(_ database: any DatabaseWriter) throws {
+        self.database = database
+        try Schema.migrator.migrate(database)
     }
 
-    /// Opens (or creates) `cache.sqlite` and `outbox.sqlite` in `directory`.
-    /// A cache written by another schema version is emptied and filled again
-    /// by the next pull.
-    public convenience init(directory: URL) throws {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let cache = try DatabasePool(
-            path: directory.appending(path: "cache.sqlite").path(percentEncoded: false),
-            configuration: Self.configuration(label: "cache")
-        )
-        let outbox = try DatabaseQueue(
-            path: directory.appending(path: "outbox.sqlite").path(percentEncoded: false),
-            configuration: Self.configuration(label: "outbox")
-        )
-        try self.init(cache: cache, outbox: outbox)
+    public convenience init(path: String) throws {
+        try self.init(DatabasePool(path: path))
     }
 
-    /// Both databases in memory, for tests and previews.
+    /// A store that is gone when the app quits, for tests and previews.
     public static func inMemory() throws -> Store {
-        try Store(
-            cache: DatabaseQueue(configuration: configuration(label: "cache")),
-            outbox: DatabaseQueue(configuration: configuration(label: "outbox"))
-        )
+        try Store(DatabaseQueue())
     }
 
-    init(cache: any DatabaseWriter, outbox: any DatabaseWriter) throws {
-        try CacheSchema.prepare(cache)
-        try OutboxSchema.migrator.migrate(outbox)
-        let remote = try cache.read(CacheSchema.remoteRecords)
-        let pending = try outbox.read(OutboxSchema.pendingChanges)
-        let effective = remote.applying(pending.map(\.change)).records
-        try cache.write { db in
-            try ViewWriter.rebuild(db, remote: remote, effective: effective)
-        }
-        self.cache = cache
-        self.outbox = outbox
-        state = Mutex(ViewState(remote: remote, effective: effective))
+    // MARK: Reading
+
+    public func summaries() throws -> [PlantSummary] { try database.read(Queries.summaries) }
+    public func detail(_ id: ULID) throws -> PlantDetail? { try database.read { try Queries.detail($0, id: id) } }
+    public func materials() throws -> [Material] { try database.read(Queries.materials) }
+    public func suggestions() throws -> Suggestions { try database.read(Queries.suggestions) }
+    public func eventDraft(_ id: ULID) throws -> EventDraft? { try database.read { try Queries.draft($0, event: id) } }
+
+    public func acquisition(_ id: ULID) throws -> Acquisition? {
+        try database.read { try Acquisition.fetchOne($0, key: id) }
     }
 
-    private static func configuration(label: String) -> Configuration {
-        var configuration = Configuration()
-        configuration.label = label
-        return configuration
+    public func thumbnail(_ photoId: ULID) throws -> Data? {
+        try database.read { try PhotoThumbnail.fetchOne($0, key: photoId)?.jpeg }
     }
 
-    /// Read access to the query tables, for screens to fetch and observe with
-    /// the functions in ``Queries``.
-    public var reader: any DatabaseReader { cache }
-
-    public func read<T>(_ query: (Database) throws -> T) throws -> T {
-        try cache.read(query)
+    public func summaryUpdates() -> AsyncThrowingStream<[PlantSummary], any Error> { updates(Queries.summaries) }
+    public func detailUpdates(_ id: ULID) -> AsyncThrowingStream<PlantDetail?, any Error> {
+        updates { try Queries.detail($0, id: id) }
     }
+    public func materialUpdates() -> AsyncThrowingStream<[Material], any Error> { updates(Queries.materials) }
 
-    // MARK: - Outbox
-
-    /// Adds changes the user just made. The query tables show them at once.
-    public func enqueue(_ changes: [Change], at date: Date = Date()) throws {
-        guard !changes.isEmpty else { return }
-        try state.withLock { view in
-            try outbox.write { db in
-                for change in changes {
-                    try db.execute(
-                        sql: "INSERT INTO operation (createdAt, body) VALUES (?, ?)",
-                        arguments: [date.timeIntervalSince1970, OutboxSchema.text(change.json)]
-                    )
+    private func updates<Value: Sendable & Equatable>(
+        _ fetch: @escaping @Sendable (Database) throws -> Value
+    ) -> AsyncThrowingStream<Value, any Error> {
+        let values = ValueObservation.tracking(fetch).removeDuplicates().values(in: database)
+        return AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    for try await value in values { continuation.yield(value) }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
                 }
             }
-            try refresh(&view, remote: view.remote)
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 
-    /// The changes not yet pushed, oldest first.
-    public func pendingChanges() throws -> [PendingChange] {
-        try outbox.read(OutboxSchema.pendingChanges)
+    // MARK: Plants
+
+    /// Adds `count` plants that came together. When there are several, each
+    /// gets a 個体番号, counted on from the plants already there.
+    /// - Returns: the new plants, in order.
+    @discardableResult
+    public func addPlants(_ template: Plant, acquisition: Acquisition, count: Int = 1) throws -> [Plant] {
+        try database.write { db in
+            var template = template
+            template.acquisitionId = nil
+            if !acquisition.isEmpty {
+                try acquisition.insert(db)
+                template.acquisitionId = acquisition.id
+            }
+            guard count > 1 else {
+                try template.insert(db)
+                return [template]
+            }
+            let numbers = try String.fetchAll(
+                db, sql: "SELECT number FROM plant WHERE name = ? AND number IS NOT NULL", arguments: [template.name]
+            ).compactMap { Int($0) }
+            let first = (numbers.max() ?? 0) + 1
+            return try (0 ..< count).map { offset in
+                var plant = template
+                plant.id = .generate()
+                plant.number = String(first + offset)
+                try plant.insert(db)
+                return plant
+            }
+        }
     }
 
-    /// Notes a push that is about to be sent, so that if its reply is lost the
-    /// next sync can tell whether the commit landed.
-    public func beginPush(_ push: InFlightPush, at date: Date = Date()) throws {
-        try outbox.write { db in
-            try db.execute(
-                sql: "INSERT OR REPLACE INTO inFlightPush (id, pushID, throughSeq, conflicts, startedAt) VALUES (1, ?, ?, ?, ?)",
-                arguments: [push.pushID, push.throughSeq, OutboxSchema.text(.array(push.conflicts.map(\.json))), date.timeIntervalSince1970]
+    /// Saves an edited plant and how it was acquired. An acquisition that other
+    /// plants share changes for all of them.
+    public func updatePlant(_ plant: Plant, acquisition: Acquisition?) throws {
+        try database.write { db in
+            var plant = plant
+            if let acquisition, !acquisition.isEmpty {
+                try acquisition.save(db)
+                plant.acquisitionId = acquisition.id
+            } else {
+                plant.acquisitionId = nil
+            }
+            try plant.update(db)
+            try Store.deleteOrphans(db)
+        }
+    }
+
+    public func deletePlant(_ id: ULID) throws {
+        try database.write { db in
+            _ = try Plant.deleteOne(db, key: id)
+            try Store.deleteOrphans(db)
+        }
+    }
+
+    public func setPlace(_ place: Place?, plant id: ULID) throws {
+        try database.write { db in
+            guard var plant = try Plant.fetchOne(db, key: id) else { return }
+            plant.place = place
+            try plant.update(db)
+        }
+    }
+
+    public func setBlooming(_ isBlooming: Bool, plant: ULID, today: LocalDate) throws {
+        try setState(isBlooming ? .bloom : .bloomEnd, isUsual: { $0.isBlooming == nil && !isBlooming }, plant: plant, today: today)
+    }
+
+    public func setHasLeaves(_ hasLeaves: Bool, plant: ULID, today: LocalDate) throws {
+        try setState(hasLeaves ? .leafOut : .leafDrop, isUsual: { $0.hasLeaves == nil && hasLeaves }, plant: plant, today: today)
+    }
+
+    /// Records a change seen today. A first record of the usual state (leaves,
+    /// no flowers) is no change, so it makes no event. Tapping back on the same day takes the
+    /// event away again instead of adding the opposite one.
+    private func setState(
+        _ type: EventType, isUsual: @Sendable (Plant) -> Bool, plant id: ULID, today: LocalDate
+    ) throws {
+        try database.write { db in
+            guard var plant = try Plant.fetchOne(db, key: id) else { return }
+            if isUsual(plant) {
+                plant.apply(type)
+                try plant.update(db)
+                return
+            }
+            if let latest = try Store.latestEvent(db, plant: id, types: type.stateGroup) {
+                if latest.type == type {
+                    plant.apply(type)
+                    try plant.update(db)
+                    return
+                }
+                let plants = try EventPlant.filter(sql: "eventId = ?", arguments: [latest.id]).fetchCount(db)
+                if latest.date == today, latest.note == nil, plants == 1 {
+                    try latest.delete(db)
+                    plant.revert(latest.type)
+                    try plant.update(db)
+                    return
+                }
+            }
+            let event = Event(type: type, date: today)
+            try event.insert(db)
+            try EventPlant(eventId: event.id, plantId: id).insert(db)
+            plant.apply(type)
+            try plant.update(db)
+        }
+    }
+
+    // MARK: Events
+
+    /// Adds the event, or replaces the one with the same id.
+    public func save(_ draft: EventDraft) throws {
+        try database.write { db in
+            let old = try Event.fetchOne(db, key: draft.event.id)
+            let oldPlants = try ULID.fetchAll(
+                db, sql: "SELECT plantId FROM eventPlant WHERE eventId = ?", arguments: [draft.event.id]
             )
-        }
-    }
+            try draft.event.save(db)
 
-    /// The push whose outcome is unknown, if any.
-    public func inFlightPush() throws -> InFlightPush? {
-        try outbox.read(OutboxSchema.inFlightPush)
-    }
-
-    /// Forgets the in-flight push: it failed, or it is known not to have landed.
-    public func abandonPush() throws {
-        try outbox.write { db in
-            try db.execute(sql: "DELETE FROM inFlightPush")
-        }
-    }
-
-    /// Records a push that landed: the files its commit wrote and deleted, the
-    /// changes it covered, and what it overwrote. `commit` is nil when the
-    /// changes turned out to be in the repository already and nothing had to
-    /// be committed.
-    public func finishPush(
-        commit: String?, written: [RemoteFile] = [], deleted: [String] = [], throughSeq: Int64,
-        conflicts: [Conflict], at date: Date = Date()
-    ) throws {
-        let update = commit.map { CacheUpdate(commit: $0, written: written, deleted: deleted) }
-        try settle(update, throughSeq: throughSeq, conflicts: conflicts, commit: commit, at: date)
-    }
-
-    /// Settles an in-flight push that turned out to have landed. Its commit
-    /// has already come in with a pull, so only the outbox changes.
-    public func confirmPush(_ push: InFlightPush, commit: String?, at date: Date = Date()) throws {
-        try settle(nil, throughSeq: push.throughSeq, conflicts: push.conflicts, commit: commit, at: date)
-    }
-
-    private struct CacheUpdate {
-        let commit: String
-        let written: [RemoteFile]
-        let deleted: [String]
-    }
-
-    private func settle(
-        _ update: CacheUpdate?, throughSeq: Int64, conflicts: [Conflict], commit: String?, at date: Date
-    ) throws {
-        try state.withLock { view in
-            var remote = view.remote
-            if let update {
-                let problems = Self.replace(in: &remote, removing: update.deleted, adding: update.written)
-                try cache.write { db in
-                    try CacheSchema.store(db, removing: update.deleted, adding: update.written, problems: problems)
-                    try db.execute(sql: "UPDATE syncState SET headCommit = ? WHERE id = 1", arguments: [update.commit])
-                }
-            }
-            try outbox.write { db in
-                try db.execute(sql: "DELETE FROM operation WHERE seq <= ?", arguments: [throughSeq])
-                try OutboxSchema.log(db, conflicts: conflicts, commit: commit, at: date)
-                try db.execute(sql: "DELETE FROM inFlightPush")
-            }
-            try refresh(&view, remote: remote)
-        }
-    }
-
-    /// Overwritten or dropped values, newest first.
-    public func conflictLog() throws -> [ConflictEntry] {
-        try outbox.read(OutboxSchema.conflictLog)
-    }
-
-    public func clearConflictLog() throws {
-        try outbox.write { db in
-            try db.execute(sql: "DELETE FROM conflict")
-        }
-    }
-
-    // MARK: - Remote copy
-
-    public func syncState() throws -> SyncState {
-        try cache.read(CacheSchema.syncState)
-    }
-
-    /// Remembers the ref's ETag when the ref is unchanged but the ETag is new.
-    public func setRefETag(_ etag: String?) throws {
-        try cache.write { db in
-            try db.execute(sql: "UPDATE syncState SET refETag = ? WHERE id = 1", arguments: [etag])
-        }
-    }
-
-    /// Path to blob SHA of every record file in the last synced commit.
-    public func remoteBlobSHAs() throws -> [String: String] {
-        try cache.read { db in
-            var shas: [String: String] = [:]
-            let rows = try Row.fetchCursor(db, sql: "SELECT path, blobSHA FROM remoteFile")
-            while let row = try rows.next() {
-                shas[row["path"]] = row["blobSHA"]
-            }
-            return shas
-        }
-    }
-
-    /// The records of the last synced commit, to replay the outbox on.
-    public var remoteRecords: RecordSet {
-        state.withLock { $0.remote }
-    }
-
-    /// The records as the screens show them: the last synced commit with the
-    /// outbox applied.
-    public var records: RecordSet {
-        state.withLock { $0.effective }
-    }
-
-    /// Moves the copy to `head`: stores the changed record files and forgets
-    /// the removed ones, in one transaction together with the query tables.
-    /// Files that cannot be read are kept aside as sync problems.
-    public func applyPull(
-        head: String, etag: String?, changed: [RemoteFile], removed: [String], at date: Date = Date()
-    ) throws {
-        try state.withLock { view in
-            var remote = view.remote
-            let problems = Self.replace(in: &remote, removing: removed, adding: changed)
-            try cache.write { db in
-                try CacheSchema.store(db, removing: removed, adding: changed, problems: problems)
+            for id in oldPlants where !draft.plantIds.contains(id) {
                 try db.execute(
-                    sql: "UPDATE syncState SET headCommit = ?, refETag = ?, syncedAt = ? WHERE id = 1",
-                    arguments: [head, etag, date.timeIntervalSince1970]
+                    sql: "DELETE FROM eventPlant WHERE eventId = ? AND plantId = ?", arguments: [draft.event.id, id]
                 )
             }
-            try refresh(&view, remote: remote)
-        }
-    }
+            var linked = Set(oldPlants)
+            for id in draft.plantIds where linked.insert(id).inserted {
+                try EventPlant(eventId: draft.event.id, plantId: id).insert(db)
+            }
 
-    /// Record files of the last synced commit that could not be read.
-    public func syncProblems() throws -> [SyncProblem] {
-        try cache.read { db in
-            try Row.fetchAll(db, sql: "SELECT path, problem FROM remoteFile WHERE problem IS NOT NULL ORDER BY path")
-                .map { SyncProblem(path: $0["path"], message: $0["problem"]) }
-        }
-    }
+            try db.execute(sql: "DELETE FROM eventMaterial WHERE eventId = ?", arguments: [draft.event.id])
+            for use in draft.materials where draft.event.type.usesMaterials {
+                try EventMaterial(eventId: draft.event.id, materialId: use.materialId, dilution: use.dilution).insert(db)
+            }
 
-    // MARK: - Internals
+            let kept = Set(draft.photoIds)
+            for photo in try Photo.filter(sql: "eventId = ?", arguments: [draft.event.id]).fetchAll(db)
+            where !kept.contains(photo.id) {
+                try photo.delete(db)
+            }
+            for photo in draft.newPhotos {
+                try Store.insert(photo, plantId: nil, eventId: draft.event.id, db)
+            }
 
-    /// Updates `records` for files removed and added at the given paths, and
-    /// returns why each added file that could not be read was left out.
-    private static func replace(
-        in records: inout RecordSet, removing removed: [String], adding added: [RemoteFile]
-    ) -> [String: String] {
-        func forget(_ path: String) {
-            if let location = RecordPath(path) {
-                let ref = RecordRef(location.kind, location.id)
-                if records[ref]?.path == path {
-                    records.remove(ref)
-                }
+            let types = old.map { $0.type == draft.event.type ? [$0.type] : [$0.type, draft.event.type] } ?? [draft.event.type]
+            for type in types {
+                try Store.updateState(db, plants: linked, after: type)
             }
         }
-        // Removals first: an event whose date moved it to another month is
-        // removed at the old path and added at the new one.
-        removed.forEach(forget)
-        var problems: [String: String] = [:]
-        for file in added {
-            forget(file.path)
-            do {
-                records.insert(try Domain.Record.decode(path: file.path, bytes: file.bytes))
-            } catch {
-                problems[file.path] = error.description
+    }
+
+    public func deleteEvent(_ id: ULID) throws {
+        try database.write { db in
+            guard let event = try Event.fetchOne(db, key: id) else { return }
+            let plants = try ULID.fetchSet(db, sql: "SELECT plantId FROM eventPlant WHERE eventId = ?", arguments: [id])
+            try event.delete(db)
+            try Store.updateState(db, plants: plants, after: event.type)
+        }
+    }
+
+    /// Brings the state that `type` decides in line with the events there are now.
+    private static func updateState(_ db: Database, plants: Set<ULID>, after type: EventType) throws {
+        guard !type.stateGroup.isEmpty else { return }
+        for id in plants {
+            guard var plant = try Plant.fetchOne(db, key: id) else { continue }
+            if let latest = try latestEvent(db, plant: id, types: type.stateGroup) {
+                plant.apply(latest.type)
+            } else {
+                plant.revert(type)
             }
+            try plant.update(db)
         }
-        return problems
     }
 
-    /// Recomputes what the screens show from `remote` and the outbox, and
-    /// writes the rows that changed.
-    private func refresh(_ view: inout ViewState, remote: RecordSet) throws {
-        let pending = try outbox.read(OutboxSchema.pendingChanges)
-        let effective = remote.applying(pending.map(\.change)).records
-        let old = view
-        try cache.write { db in
-            try ViewWriter.update(
-                db, from: (old.remote, old.effective), to: (remote, effective)
-            )
+    private static func latestEvent(_ db: Database, plant: ULID, types: [EventType]) throws -> Event? {
+        guard !types.isEmpty else { return nil }
+        return try Event.fetchOne(
+            db,
+            sql: """
+                SELECT e.* FROM event e JOIN eventPlant ep ON ep.eventId = e.id
+                WHERE ep.plantId = ? AND e.type IN (\(databaseQuestionMarks(count: types.count)))
+                ORDER BY e.date DESC, e.id DESC LIMIT 1
+                """,
+            arguments: [plant] + StatementArguments(types)
+        )
+    }
+
+    // MARK: Photos and materials
+
+    public func addPhotos(_ photos: [NewPhoto], plant: ULID) throws {
+        try database.write { db in
+            for photo in photos { try Store.insert(photo, plantId: plant, eventId: nil, db) }
         }
-        view = ViewState(remote: remote, effective: effective)
     }
-}
 
-/// A change waiting in the outbox. `seq` orders them.
-public struct PendingChange: Sendable, Equatable {
-    public let seq: Int64
-    public let change: Change
-    public let createdAt: Date
-}
-
-/// A push that was sent but whose outcome is not known yet.
-public struct InFlightPush: Sendable, Equatable {
-    /// Written as a trailer into the commit message, to find the commit later.
-    public let pushID: String
-    /// The last change the push covers.
-    public let throughSeq: Int64
-    /// What the push overwrites, to log once it is known to have landed.
-    public let conflicts: [Conflict]
-
-    public init(pushID: String, throughSeq: Int64, conflicts: [Conflict]) {
-        self.pushID = pushID
-        self.throughSeq = throughSeq
-        self.conflicts = conflicts
+    public func deletePhoto(_ id: ULID) throws {
+        _ = try database.write { try Photo.deleteOne($0, key: id) }
     }
-}
 
-/// A record file as stored in the repository.
-public struct RemoteFile: Sendable, Equatable {
-    public let path: String
-    public let blobSHA: String
-    public let bytes: [UInt8]
-
-    public init(path: String, blobSHA: String, bytes: [UInt8]) {
-        self.path = path
-        self.blobSHA = blobSHA
-        self.bytes = bytes
+    private static func insert(_ new: NewPhoto, plantId: ULID?, eventId: ULID?, _ db: Database) throws {
+        let photo = Photo(id: new.id, plantId: plantId, eventId: eventId, assetId: new.assetId, takenOn: new.takenOn)
+        try photo.insert(db)
+        try PhotoThumbnail(photoId: photo.id, jpeg: new.jpeg).insert(db)
     }
-}
 
-public struct SyncState: Sendable, Equatable {
-    /// The commit the copy reflects; nil before the first pull.
-    public var headCommit: String?
-    public var refETag: String?
-    public var syncedAt: Date?
-}
+    public func save(_ material: Material) throws {
+        try database.write { try material.save($0) }
+    }
 
-/// A record file that could not be read, for the settings screen.
-public struct SyncProblem: Sendable, Equatable {
-    public let path: String
-    public let message: String
-}
+    public func deleteMaterial(_ id: ULID) throws {
+        _ = try database.write { try Material.deleteOne($0, key: id) }
+    }
 
-public struct ConflictEntry: Sendable, Equatable, Identifiable {
-    public let id: Int64
-    public let occurredAt: Date
-    /// The commit that overwrote the value.
-    public let commit: String?
-    public let conflict: Conflict
+    /// Removes events that no longer concern any plant, and acquisitions of no plant.
+    static func deleteOrphans(_ db: Database) throws {
+        try db.execute(sql: "DELETE FROM event WHERE id NOT IN (SELECT eventId FROM eventPlant)")
+        try db.execute(sql: """
+            DELETE FROM acquisition WHERE id NOT IN (SELECT acquisitionId FROM plant WHERE acquisitionId IS NOT NULL)
+            """)
+    }
 }
