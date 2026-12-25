@@ -1,49 +1,33 @@
 # plantlog
 
-植物管理iOSアプリ。記録の正（source of truth）は [plants-data](https://github.com/nasa9084/plants-data) で、アプリはGitHub APIでそこを読み書きし、端末にはキャッシュと未送信の変更だけを持つ。
+植物の台帳のiOSアプリ（iOS 26以上）。株ごとに、入手の情報、植え替えや施肥などの出来事、写真を記録する。記録は端末のSQLite 1つに持ち、通信はしない。
+
+名前とバンドルIDは仮のもの。何を作るか、どの順番で作るかは[検討資料](https://claude.ai/artifact/WBtersFtUZcCjHYVJvTS1S)にある。いまは段階1（3画面とNotionからの取り込み）で、Notionの表が正本。
 
 ## 構成
 
 ```text
-Packages/PlantlogKit/          アプリの中身（Swift Package）
-  Sources/Domain/              モデル、ULID、正規形JSON、変更の適用と3-wayマージ。UIもI/Oも持たない
-  Sources/Store/               cache.sqlite（使い捨て）と outbox.sqlite（消さない）、画面用のクエリ（GRDB）
-  Sources/GitHubSync/          GitHub APIクライアントと同期エンジン
-  Tests/DomainTests/           Domainのテスト（Swift Testing）
-    Fixtures/canonical/        plantctlのCanonicalが出力したゴールデンファイル
-    Fixtures/records/          plants-dataの tools/plantctl/testdata/valid/ の写し
-  Tests/StoreTests/
-  Tests/GitHubSyncTests/       偽のGitHubを相手にした同期のテストを含む
-docs/design.md                 設計書（Claude Docsから書き出したもの）
+App/                       画面（SwiftUI）
+Packages/PlantlogKit/
+  Sources/Domain/          記録の型、種類の一覧、検索の文字の揃え方、NotionのCSVの読み取りと株の照合
+  Sources/Store/           SQLite（GRDB）への読み書き、取り込み、書き出し
+  Tests/
+Tests/Screenshots/         画面をひととおり操作して撮るUIテスト
+project.yml                XcodeGenの設定。Xcodeプロジェクトはコミットしない
 ```
 
-写真とアプリ本体（Xcodeプロジェクト）は作っていない。開発はここで止めている。設計は [docs/design.md](docs/design.md) にある。
+## 決めごと
 
-## Domain
+- **後でiCloud同期を足す前提の表にする。** どの表も主キーは1列だけにし、ほかの列に重複禁止（UNIQUE）を付けない。テストで確かめている
+- **最終植替日は持たない。** 植え替えの出来事から計算する
+- **葉、花、枯れた・譲ったは出来事から決まる。** いちばん新しい出来事の状態になり、出来事を消すと戻る。葉と花を最初に記録したときだけは、いつからか分からないので出来事を作らない
+- **写真は、写真ライブラリの写真の番号と、長辺800ピクセルの縮小版だけを持つ**
 
-- 植物・イベント・資材・購入場所・即売会のファイルを読み書きする。知らない項目や値も持ったまま書き戻すので、新しい版やMacでの手編集が消えない
-- JSONはplantctlと1バイトも違わない形で書く。plants-dataの形式を変えたら、`Fixtures/` をplantctlから作り直す
-- 変更（`Change`）は、作成、フィールド単位の更新、削除、写真の紐づけの4種類。pushが競合したら、新しいコミットに当て直す
-  - 別々のフィールドの変更は両方残る。`acquisition` の中も項目ごとに合わせる
-  - 同じフィールドは後から送った変更が勝ち、上書きした値を競合として返す
-  - 削除と編集がぶつかったら削除が勝ち、消えた内容を競合として返す
-  - 状態変化イベントを足すと、同じコミットで植物の `status` も最新の状態変化に合わせる
+## Notionからの取り込み
 
-## Store
+Notionが書き出すCSVには行の番号がないので、前に取り込んだ行の内容で株を探す。まったく同じ行、名前と購入情報が同じ行、名前が1つしかない行、購入情報が1つしかない行（名前の変更）の順に当てる。CSVに`url`か`ID`の列があれば、それだけで決める。
 
-- `cache.sqlite`：最後に同期したコミットの全レコードファイル（パス、blob SHA、中身）と、画面用のテーブル。画面用のテーブルは、未送信の変更を当てた後の状態を映す。消しても次のpullで元に戻る。スキーマを変えたら中身を捨てて作り直す
-- `outbox.sqlite`：未送信の変更、送信中のpush、競合ログ。消さない。スキーマはマイグレーションで変える
-- 読めないファイル（Macで壊したJSONなど）は読み飛ばし、「同期の問題」として残す
-- 画面は `Queries` の関数をGRDBのValueObservationで監視する
-
-## GitHubSync
-
-- pull：refを If-None-Match 付きで読み、変わっていたらコミットのツリーを1回で取り、blob SHAが変わったファイルだけをGraphQLで100件ずつ取る
-- push：pullしてから未送信の変更を当て直し、createCommitOnBranch（expectedHeadOid付き）で1コミットにする。ブランチが動いていたら、待ち時間を倍にしながら5回まで当て直す
-- コミットメッセージは変更の要約（例：`施肥 2件、植物の編集 1件`）と、トレーラー `Plantlog-Device` と `Plantlog-Push`
-- pushの応答が失われたら、次の同期で最近のコミットから `Plantlog-Push` を探し、届いていれば二重にコミットしない
-- 同期は1本ずつ走らせる（actor）
-- PATの期限は `GitHub-Authentication-Token-Expiration` ヘッダから読む
+前に取り込んだときの行を覚えておき、Notionで変わった項目だけを書き換える。アプリで直した項目は、Notionで同じ項目が変わらないかぎり残る。最終植替日が変わったら植え替えの出来事を足し、前の日付も残す。表からなくなった株は消さない。
 
 ## テスト
 
@@ -51,11 +35,4 @@ docs/design.md                 設計書（Claude Docsから書き出したも�
 swift test --package-path Packages/PlantlogKit
 ```
 
-macOSでもLinuxでも動く（Linuxでは `libsqlite3-dev` が要る）。pushのたびに、GitHub ActionsがLinuxで同じテストを実行する。
-
-アプリが書くファイルがplantctlの検査を通るかは、次のように確かめられる。
-
-```sh
-PLANTLOG_EXPORT_DIR=/tmp/export swift test --package-path Packages/PlantlogKit --filter writesCanonicalRecords
-cd ../plants-data/tools/plantctl && go run . validate -root /tmp/export -schema ../../schema
-```
+macOSでもLinuxでも動く（Linuxでは`libsqlite3-dev`が要る）。画面のテストは、アプリの中身を変えたPRのときだけMacで動き、画像を成果物`screens`に残す。

@@ -1,0 +1,69 @@
+# "Plantlog" and the bundle ID are provisional until the app gets its name
+name: Plantlog
+options:
+  bundleIdPrefix: tech.web-apps.plantlog
+  developmentLanguage: ja
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    SWIFT_VERSION: "5.0"
+    # Apple Developer Program team ID (not a secret). Used only to sign for the App Store
+    APP_STORE_TEAM_ID: "N39449B642"
+packages:
+  PlantlogKit:
+    path: Packages/PlantlogKit
+targets:
+  Plantlog:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Sources
+      - path: App/Assets.xcassets
+      - path: App/PrivacyInfo.xcprivacy
+        buildPhase: resources
+    dependencies:
+      - package: PlantlogKit
+        product: Domain
+      - package: PlantlogKit
+        product: Store
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tech.web-apps.plantlog
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: $(APP_STORE_TEAM_ID)
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Plantlog
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "記録に付けた写真の、元の写真を表示するために使います。"
+
+  # Goes through the screens with made-up plants and takes pictures of them
+  ScreenshotUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - Tests/Screenshots
+    dependencies:
+      - target: Plantlog
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tech.web-apps.plantlog.tests.screenshots
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Plantlog:
+    build:
+      targets:
+        Plantlog: all
+        ScreenshotUITests: [test]
+    test:
+      config: Debug
+      targets:
+        - ScreenshotUITests
+    archive:
+      config: Release
