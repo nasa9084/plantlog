@@ -37,6 +37,14 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
     }
 
     @Test(arguments: [
+        ("アロエ ベラ (1)", "ア|ロ|エ ベ|ラ (1)"), ("アガベ・チタノタ錦", "ア|ガ|ベ・チ|タ|ノ|タ錦"), ("ﾊﾞﾗ", "ﾊﾞ|ﾗ"),
+        ("Agave 特巻き", "Agave 特巻き"), ("", ""),
+    ])
+    func keepsKatakanaWords(name: String, joined: String) {
+        #expect(name.keepingKatakanaWords == joined.replacing("|", with: "\u{2060}"))
+    }
+
+    @Test(arguments: [
         ("モンステラ デリシオーサ ‘タウエリー’", "Monstera"), ("ヒメモンステラ", "Rhaphidophora"),
         ("フィロデンドロン セローム", "Thaumatophyllum"), ("フィロデンドロン", "Philodendron"),
         ("Aloe bloomii", "Aloe"), ("スイカぺぺ", "Peperomia"), ("黄金乙女ギボウシ", "Hosta"),

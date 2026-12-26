@@ -161,7 +161,8 @@ struct PlantRow: View {
                 .clipShape(.rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(plant.title)
+                    Text(plant.title.keepingKatakanaWords)
+                        .accessibilityLabel(plant.title)
                     if plant.isBlooming {
                         Image(systemName: "camera.macro")
                             .font(.caption)
