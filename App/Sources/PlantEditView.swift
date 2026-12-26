@@ -85,7 +85,7 @@ struct PlantEditView: View {
                     OptionalDateRow(title: "入手日", date: $acquisition.date)
                     SuggestingField(title: "店", text: $acquisition.shop.orEmpty, suggestions: suggestions?.shops ?? [])
                     SuggestingField(title: "イベント", text: $acquisition.fair.orEmpty, suggestions: suggestions?.fairs ?? [])
-                    numberRow(isSeedLot ? "1粒の価格" : "1株の価格", $plant.price, unit: "円")
+                    YenRow(title: isSeedLot ? "1粒の価格" : "1株の価格", value: $plant.price)
                     if !isSeedLot {
                         Picker("入手時の形", selection: $plant.form) {
                             Text("未記録").tag(StartForm?.none)
@@ -96,7 +96,7 @@ struct PlantEditView: View {
                         }
                     }
                     DisclosureGroup("まとめて買ったとき") {
-                        numberRow("合計額", $acquisition.total, unit: "円")
+                        YenRow(title: "合計額", value: $acquisition.total)
                         countRow("個数", $acquisition.quantity)
                         countRow("おまけの数", $acquisition.bonus)
                     }
@@ -140,17 +140,6 @@ struct PlantEditView: View {
             }
             .onChange(of: plant.name) { _, name in
                 if guessesKind { plant.kind = PlantKind.guess(from: name)?.genus }
-            }
-        }
-    }
-
-    private func numberRow(_ title: String, _ value: Binding<Double?>, unit: String) -> some View {
-        LabeledContent(title) {
-            HStack {
-                TextField(title, value: value, format: .number, prompt: Text("なし"))
-                    .keyboardType(.decimalPad)
-                    .multilineTextAlignment(.trailing)
-                Text(unit)
             }
         }
     }
@@ -212,6 +201,22 @@ struct SuggestingField: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+            }
+        }
+    }
+}
+
+struct YenRow: View {
+    let title: String
+    @Binding var value: Double?
+
+    var body: some View {
+        LabeledContent(title) {
+            HStack {
+                TextField(title, value: $value, format: .number, prompt: Text("なし"))
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                Text("円")
             }
         }
     }

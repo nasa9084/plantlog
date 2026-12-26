@@ -45,6 +45,14 @@ struct RecordView: View {
                         LabeledContent("株", value: plantsText)
                     }
                 }
+                if draft.event.type.usesPrice {
+                    Section {
+                        YenRow(title: draft.plantIds.count > 1 ? "合計額" : "金額", value: $draft.event.price)
+                            .accessibilityIdentifier("event-price")
+                    } footer: {
+                        if draft.plantIds.count > 1 { Text("\(draft.plantIds.count)株を合わせた額を入れます。") }
+                    }
+                }
                 if draft.event.type.usesMaterials { materialSection }
                 photoSection
                 Section("メモ") {
@@ -84,7 +92,7 @@ struct RecordView: View {
             .onAppear(perform: prepare)
             .onChange(of: draft.plantIds) { leaveSproutForLots() }
         }
-        .interactiveDismissDisabled(!draft.newPhotos.isEmpty || draft.event.note != nil)
+        .interactiveDismissDisabled(!draft.newPhotos.isEmpty || draft.event.note != nil || draft.event.price != nil)
     }
 
     @State private var isPrepared = false

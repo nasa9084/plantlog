@@ -98,6 +98,9 @@ enum Schema {
                 """)
         }
         migrator.registerMigration("2") { db in
+            try db.execute(sql: "ALTER TABLE event ADD COLUMN price REAL")
+        }
+        migrator.registerMigration("3") { db in
             try db.execute(sql: """
                 ALTER TABLE plant ADD COLUMN seedCount INTEGER;
                 ALTER TABLE plant ADD COLUMN lotId TEXT REFERENCES plant(id) ON DELETE SET NULL;

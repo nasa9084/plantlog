@@ -283,6 +283,9 @@ struct EventRow: View {
                 if !detail.materials.isEmpty {
                     Text(detail.materials.joined(separator: "、")).font(.footnote)
                 }
+                if let price = detail.event.price {
+                    Text(detail.plantCount > 1 ? "\(detail.plantCount)株で\(price.yen)" : price.yen).font(.footnote)
+                }
                 if let note = detail.event.note {
                     Text(note).font(.footnote).foregroundStyle(.secondary)
                 }
