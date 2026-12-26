@@ -45,24 +45,15 @@ public struct NotionRow: Codable, Hashable, Sendable {
 
     /// Which of two plants that name each other in 親株 is the parent. Notion
     /// writes a two-way relation on both pages, so the column alone cannot
-    /// tell. `X` is the parent of `X (1)`, then the one that did not start as a
-    /// part of another plant, then the one acquired earlier. Nil when nothing decides.
+    /// tell. The one that did not start as a part of another plant is the
+    /// parent, then the one acquired earlier. Nil when neither decides.
     public func isParent(of other: NotionRow) -> Bool? {
-        if other.isNumbered(after: self) { return true }
-        if isNumbered(after: other) { return false }
-        if startedAsPart != other.startedAsPart { return other.startedAsPart }
+        func isPart(_ row: NotionRow) -> Bool {
+            [StartForm.offset, .rhizome, .cutting].contains { $0 == row.form }
+        }
+        if isPart(self) != isPart(other) { return isPart(other) }
         guard let mine = acquiredOn, let theirs = other.acquiredOn, mine != theirs else { return nil }
         return mine < theirs
-    }
-
-    /// Whether the plant started as a piece of another one.
-    public var startedAsPart: Bool {
-        [StartForm.offset, .rhizome, .cutting].contains { $0 == form }
-    }
-
-    /// Whether this is `X (1)` to the other's `X`.
-    private func isNumbered(after other: NotionRow) -> Bool {
-        name.hasPrefix(other.name) && name.dropFirst(other.name.count).wholeMatch(of: #/ ?\(\d+\)/#) != nil
     }
 }
 

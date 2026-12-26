@@ -171,18 +171,6 @@ import Testing
         #expect(try store.detail(parent.id)?.acquisition?.date == day("2025-01-01"))
     }
 
-    @Test func numberedNamesAreChildren() throws {
-        let report = try load(
-            "見本 ,2024/08/23,茎,見本 (1)", "見本 (1),2024/08/23,苗,見本 ", header: Self.relationHeader
-        )
-        #expect(report.problems.isEmpty)
-        #expect(report.notices == [
-            "見本 (1): 「見本」の子株として取り込みます。開始時状態は「苗」で、親株の「茎」と逆かもしれません"
-        ])
-        #expect(try plant("見本 (1)").parent?.name == "見本")
-        #expect(try plant("見本").parent == nil)
-    }
-
     @Test func correctingTheFormTurnsTheLinkAround() throws {
         try load("A,,茎,B", "B,,苗,A", header: Self.relationHeader)
         #expect(try plant("A").parent?.name == "B")
