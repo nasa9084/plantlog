@@ -2,7 +2,7 @@
 
 植物の台帳のiOSアプリ「Botaniclip」（ボタニクリップ、iOS 26以上）。株ごとに、入手の情報、植え替えや施肥などの出来事、写真を記録する。記録は端末のSQLite 1つに持ち、通信はしない。
 
-リポジトリとコードの中の名前は、作り始めたときの`plantlog`のまま。何を作るか、どの順番で作るかは[検討資料](https://claude.ai/artifact/WBtersFtUZcCjHYVJvTS1S)にある。いまは段階1（3画面とNotionからの取り込み）で、Notionの表が正本。
+リポジトリとコードの中の名前は、作り始めたときの`plantlog`のまま。アイデアと問題は[Issue](https://github.com/nasa9084/plantlog/issues)で管理し、一覧と作る順番の案は[#5](https://github.com/nasa9084/plantlog/issues/5)にある。そこまでの経緯と調べたことは[検討資料](https://claude.ai/artifact/WBtersFtUZcCjHYVJvTS1S)にある。いまは段階1（3画面とNotionからの取り込み）で、Notionの表が正本。
 
 ## 構成
 
