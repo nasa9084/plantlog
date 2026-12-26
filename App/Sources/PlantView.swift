@@ -268,7 +268,7 @@ struct EventRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: detail.event.type.symbol)
+            detail.event.type.icon
                 .foregroundStyle(detail.event.type.color)
                 .frame(width: 28)
                 .accessibilityHidden(true)

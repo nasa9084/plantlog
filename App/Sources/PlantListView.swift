@@ -180,7 +180,8 @@ struct PlantRow: View {
                 .clipShape(.rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(plant.title)
+                    Text(plant.title.keepingKatakanaWords)
+                        .accessibilityLabel(plant.title)
                     if plant.isBlooming {
                         Image(systemName: "camera.macro")
                             .font(.caption)
@@ -206,10 +207,14 @@ struct PlantRow: View {
             parts.append(plant.sowedOn.map { "播種 \($0.text)" } ?? "まだまいていない")
             return parts.joined(separator: "・")
         }
-        if sort == .newest {
+        if sort.isByAcquisition {
             parts.append(plant.acquiredOn.map { "入手 \($0.text)" } ?? "入手日なし")
         } else {
             parts.append(plant.lastRepottedOn.map { "植え替え \($0.text)" } ?? "植え替えの記録なし")
+            // The date the order goes by instead
+            if sort == .oldestRepot, plant.lastRepottedOn == nil, let date = plant.acquiredOn {
+                parts.append("入手 \(date.text)")
+            }
         }
         return parts.joined(separator: "・")
     }

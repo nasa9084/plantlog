@@ -130,7 +130,7 @@ struct RecordView: View {
                 let isSelected = draft.event.type == type
                 Button { draft.event.type = type } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: type.symbol)
+                        type.icon
                             .font(.title3)
                             .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(type.color))
                         Text(type.title)

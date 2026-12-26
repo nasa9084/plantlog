@@ -233,6 +233,18 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         #expect(PlantSort.name.sorted(plants).suffix(2).map(\.number) == ["10", "11"])
         #expect(PlantSort.newest.sorted(plants).first?.name == "C")
         #expect(PlantSort.newest.sorted(plants).last?.name == "A")
+        #expect(PlantSort.oldest.sorted(plants).first?.name == "B")
+        #expect(PlantSort.oldest.sorted(plants).last?.name == "A")
+    }
+
+    @Test func sortingByRepottingFallsBackToTheAcquisition() throws {
+        try store.addPlants(Plant(name: "購入が新しい"), acquisition: Acquisition(date: day("2026-05-01")))
+        try store.addPlants(Plant(name: "購入が古い"), acquisition: Acquisition(date: day("2025-01-01")))
+        try store.addPlants(Plant(name: "日付なし"), acquisition: Acquisition())
+        let repotted = try store.addPlants(Plant(name: "植え替え済み"), acquisition: Acquisition(date: day("2024-01-01")))
+        try store.save(EventDraft(event: Event(type: .repot, date: day("2026-03-01")), plantIds: repotted.map(\.id)))
+        #expect(try PlantSort.oldestRepot.sorted(store.summaries()).map(\.name)
+            == ["日付なし", "購入が古い", "植え替え済み", "購入が新しい"])
     }
 
     @Test func updatesFollowChanges() async throws {
