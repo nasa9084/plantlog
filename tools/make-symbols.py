@@ -86,7 +86,7 @@ MARGIN_LEFT = {"Ultralight": 221, "Regular": 421, "Black": 621}
 
 def path(shape):
     data = ""
-    for polygon in getattr(shape.simplify(0.04), "geoms", None) or [shape.simplify(0.04)]:
+    for polygon in getattr(shape, "geoms", [shape]):
         polygon = orient(polygon)
         for ring in [polygon.exterior, *polygon.interiors]:
             data += "M" + "L".join(f"{x:.2f},{y:.2f}" for x, y in ring.coords[:-1]) + "Z"
@@ -95,7 +95,8 @@ def path(shape):
 
 def template(shape):
     scale = HEIGHT / 100
-    shape = affinity.scale(shape, scale, scale, origin=(0, 0))
+    # Simplified once, before it is placed: a symbol whose weights differ in their number of points is not shown at all
+    shape = affinity.scale(shape, scale, scale, origin=(0, 0)).simplify(0.04)
     x0, y0, x1, y1 = shape.bounds
     middle = (CAPLINE + BASELINE) / 2
     guides, symbols = [], []
