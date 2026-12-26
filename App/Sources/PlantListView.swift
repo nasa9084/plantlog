@@ -82,7 +82,7 @@ struct PlantListView: View {
             NavigationLink(value: plant.id) { PlantRow(plant: plant, sort: sort) }
                 .swipeActions(edge: .leading) {
                     if plant.isSeedLot, plant.status == .alive {
-                        Button("発芽", systemImage: EventType.sprout.symbol) { sheet = .sprout(plant) }
+                        Button("発芽", systemImage: "leaf.fill") { sheet = .sprout(plant) }
                             .tint(.green)
                     }
                     Button("記録", systemImage: "square.and.pencil") { sheet = .record([plant.id]) }

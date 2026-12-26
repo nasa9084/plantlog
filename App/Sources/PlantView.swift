@@ -133,7 +133,7 @@ struct PlantView: View {
                 "発芽", value: "\(sprouted)株（\((Double(sprouted) / Double(max(seedCount, 1))).formatted(.percent.precision(.fractionLength(0))))）"
             )
             if isWaiting {
-                Button("発芽した分を株にする", systemImage: EventType.sprout.symbol) {
+                Button("発芽した分を株にする", systemImage: "leaf.fill") {
                     if let lot = model.plants([id]).first { sheet = .sprout(lot) }
                 }
                 Button("残りの発芽を待つのをやめる", systemImage: PlantStatus.finished.symbol) {
