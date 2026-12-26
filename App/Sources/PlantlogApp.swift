@@ -123,12 +123,19 @@ extension PlantStatus {
 }
 
 extension EventType {
-    var symbol: String {
+    var icon: Image {
+        switch self {
+        // Drawn by tools/make-symbols.py: SF Symbols has neither a spray bottle nor a bag of fertilizer
+        case .fertilize: Image("event.fertilize")
+        case .pesticide: Image("event.pesticide")
+        default: Image(systemName: systemSymbol)
+        }
+    }
+
+    private var systemSymbol: String {
         switch self {
         case .repot: "arrow.up.bin"
         case .divide: "scissors"
-        case .fertilize: "pills"
-        case .pesticide: "ant"
         case .water: "drop"
         case .bloom: "camera.macro"
         case .bloomEnd: "circle.dotted"

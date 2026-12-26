@@ -13,6 +13,7 @@ Packages/PlantlogKit/
   Sources/Store/           SQLite（GRDB）への読み書き、取り込み、書き出し
   Tests/
 Tests/Screenshots/         画面をひととおり操作して撮るUIテスト
+tools/make-symbols.py      SF Symbolsにないアイコン（施肥、薬剤）を描いてApp/Assets.xcassetsに書き出す
 project.yml                XcodeGenの設定。Xcodeプロジェクトはコミットしない
 ```
 
