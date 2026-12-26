@@ -1,5 +1,16 @@
 import Foundation
 
+/// A page named in a relation column.
+public struct NotionRelation: Codable, Hashable, Sendable {
+    public var name: String
+    public var pageId: String?
+
+    public init(name: String, pageId: String? = nil) {
+        self.name = name
+        self.pageId = pageId
+    }
+}
+
 /// One plant in the CSV that Notion exports from the 植物管理 table.
 public struct NotionRow: Codable, Hashable, Sendable {
     /// The Notion page id, when the CSV has a `url` or `ID` column. Notion does
@@ -14,13 +25,35 @@ public struct NotionRow: Codable, Hashable, Sendable {
     public var price: Double?
     public var form: StartForm?
     public var sowedOn: LocalDate?
+    /// The first plant in 親株. It can be a child: see `isParent(of:)`.
     public var parentName: String?
     public var parentExternalId: String?
+    /// The other plants in 親株. Nil without a parent, and in rows stored by the
+    /// version that read only the first; those are linked again.
+    public var moreParents: [NotionRelation]?
     public var note: String?
     public var careNote: String?
 
     public init(name: String) {
         self.name = name
+    }
+
+    /// Everything in 親株.
+    public var relatives: [NotionRelation] {
+        parentName.map { [NotionRelation(name: $0, pageId: parentExternalId)] + (moreParents ?? []) } ?? []
+    }
+
+    /// Which of two plants that name each other in 親株 is the parent. Notion
+    /// writes a two-way relation on both pages, so the column alone cannot
+    /// tell. The one that did not start as a part of another plant is the
+    /// parent, then the one acquired earlier. Nil when neither decides.
+    public func isParent(of other: NotionRow) -> Bool? {
+        func isPart(_ row: NotionRow) -> Bool {
+            [StartForm.offset, .rhizome, .cutting].contains { $0 == row.form }
+        }
+        if isPart(self) != isPart(other) { return isPart(other) }
+        guard let mine = acquiredOn, let theirs = other.acquiredOn, mine != theirs else { return nil }
+        return mine < theirs
     }
 }
 
@@ -92,11 +125,22 @@ public struct NotionTable: Sendable {
             row.form = value(positions[.form]).map { StartForm(title: $0) }
             row.sowedOn = read(.sowedOn, NotionTable.date)
             if let parent = value(positions[.parent]) {
-                (row.parentName, row.parentExternalId) = NotionTable.relation(parent)
+                let relatives = NotionTable.relations(parent)
+                (row.parentName, row.parentExternalId) = (relatives[0].name, relatives[0].pageId)
+                row.moreParents = Array(relatives.dropFirst())
             }
             row.note = value(positions[.note])
             row.careNote = value(positions[.careNote])
             rows.append(row)
+        }
+        // Without page ids, `A, B` can be two plants or one name with a comma
+        let names = Set(rows.map(\.name))
+        for index in rows.indices {
+            guard let text = rows[index].parentName, rows[index].parentExternalId == nil, !names.contains(text) else { continue }
+            let parts = text.components(separatedBy: ", ").map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count > 1, parts.allSatisfy(names.contains) else { continue }
+            rows[index].parentName = parts[0]
+            rows[index].moreParents = parts.dropFirst().map { NotionRelation(name: $0) }
         }
         self.rows = rows
         self.problems = problems
@@ -132,10 +176,13 @@ public struct NotionTable: Sendable {
         return compact.count == 32 && compact.allSatisfy(\.isHexDigit) ? compact.lowercased() : nil
     }
 
-    /// The first page of a relation: `Name (https://www.notion.so/Name-<id>?pvs=21)`,
-    /// or only its name. The id can come right after `%20`, whose digits are not part of it.
-    static func relation(_ text: String) -> (name: String, pageId: String?) {
-        guard let match = text.firstMatch(of: #/^(.*?) \([^()]*?([0-9a-fA-F]{32})(?![0-9a-fA-F])[^()]*\)/#) else { return (text, nil) }
-        return (String(match.1), match.2.lowercased())
+    /// The pages of a relation: `Name (https://www.notion.so/Name-<id>?pvs=21), Name (…)`,
+    /// or only a name. The id can come right after `%20`, whose digits are not part of it.
+    static func relations(_ text: String) -> [NotionRelation] {
+        let pages = text.matches(of: #/(.*?) \([^()]*?([0-9a-fA-F]{32})(?![0-9a-fA-F])[^()]*\)(?:, |$)/#)
+        guard !pages.isEmpty else { return [NotionRelation(name: text)] }
+        return pages.map {
+            NotionRelation(name: $0.1.trimmingCharacters(in: .whitespaces), pageId: $0.2.lowercased())
+        }
     }
 }
