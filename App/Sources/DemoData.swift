@@ -26,9 +26,9 @@ enum DemoData {
         func ids(_ names: String...) -> [ULID] { plants.filter { names.contains($0.name) }.map(\.id) }
         func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
 
-        let liquid = PlantMaterial(kind: .liquid, name: "液肥（観葉用）")
+        let liquid = PlantMaterial(kind: .liquid, name: "液肥（観葉用）", dilution: 1000)
         let slow = PlantMaterial(kind: .slowRelease, name: "置き肥（粒）")
-        let tonic = PlantMaterial(kind: .tonic, name: "活力剤")
+        let tonic = PlantMaterial(kind: .tonic, name: "活力剤", dilution: 500)
         for material in [liquid, slow, tonic, PlantMaterial(kind: .pesticide, name: "殺虫剤（粒）")] {
             try store.save(material)
         }

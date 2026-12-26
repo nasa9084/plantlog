@@ -139,12 +139,15 @@ public struct Material: Codable, Hashable, Sendable, Identifiable {
     public var id: ULID
     public var kind: MaterialKind
     public var name: String
+    /// How it is usually diluted (1000 means 1000倍). An event starts from this and keeps its own value.
+    public var dilution: Int?
     public var note: String?
 
-    public init(id: ULID = .generate(), kind: MaterialKind, name: String, note: String? = nil) {
+    public init(id: ULID = .generate(), kind: MaterialKind, name: String, dilution: Int? = nil, note: String? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
+        self.dilution = dilution
         self.note = note
     }
 }
@@ -168,6 +171,20 @@ public struct MaterialKind: OpenEnum {
         case .tonic: "活力剤"
         case .pesticide: "薬剤"
         default: rawValue
+        }
+    }
+
+    /// Whether it can be thinned with water. The solid fertilizers cannot.
+    public var isDiluted: Bool { ![.base, .slowRelease].contains(self) }
+}
+
+extension EventType {
+    /// What a material added while recording this event most likely is.
+    public var usualMaterialKind: MaterialKind {
+        switch self {
+        case .pesticide: .pesticide
+        case .repot: .base
+        default: .liquid
         }
     }
 }

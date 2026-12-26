@@ -58,9 +58,42 @@ final class ScreenshotTests: XCTestCase {
 
         XCTAssertTrue(app.buttons["選択"].firstMatch.waitForExistence(timeout: 10), "保存しても選択が終わらない")
         plant("パキラ").tap()
-        let event = app.buttons.containing(NSPredicate(format: "label CONTAINS '活力剤'")).firstMatch
+        let event = app.buttons.containing(NSPredicate(format: "label CONTAINS '活力剤 500倍'")).firstMatch
         for _ in 0 ..< 4 where !event.exists { app.swipeUp() }
         XCTAssertTrue(event.exists, "記録した出来事が出ない")
+    }
+
+    func testAddingAPesticideWhileRecording() {
+        launch()
+        plant("アガベ").tap()
+        app.buttons["記録"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["薬剤"].firstMatch.waitForExistence(timeout: 10), "記録の画面が出ない")
+        app.buttons["薬剤"].firstMatch.tap()
+        app.buttons["肥料・薬剤を追加"].firstMatch.tap()
+        let name = app.textFields["material-name"].firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        name.tap()
+        name.typeText("殺菌剤見本")
+        let usual = app.textFields["倍率"].firstMatch
+        usual.tap()
+        usual.typeText("2000")
+        snapshot("20-add-material")
+        // Straight from the number field, which must not lose what was typed
+        app.buttons["save-material"].firstMatch.tap()
+
+        XCTAssertTrue(app.buttons["save-event"].firstMatch.waitForExistence(timeout: 10))
+        let dilution = app.textFields["倍率"].firstMatch
+        XCTAssertTrue(dilution.waitForExistence(timeout: 5), "追加した薬剤が選ばれていない")
+        XCTAssertEqual(dilution.value as? String, "2000")
+        dilution.tap()
+        // A tap selects the usual dilution, so typing replaces it
+        sleep(1)
+        dilution.typeText("1500")
+        snapshot("21-record-pesticide")
+        app.buttons["save-event"].firstMatch.tap()
+        let event = app.buttons.containing(NSPredicate(format: "label CONTAINS '殺菌剤見本 1500倍'")).firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 10), "使った薬剤と倍率が出来事に出ない")
+        snapshot("22-pesticide-event")
     }
 
     func testTransferringForAPrice() {
