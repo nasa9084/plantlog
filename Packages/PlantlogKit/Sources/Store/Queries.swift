@@ -241,7 +241,8 @@ public enum PlantSort: String, CaseIterable, Sendable, Identifiable {
     /// Whether the list is ordered by when the plants were acquired.
     public var isByAcquisition: Bool { self == .newest || self == .oldest }
 
-    /// Plants with no date come last.
+    /// By acquisition, plants with no date come last. By repotting, a plant never
+    /// repotted counts from when it was acquired, and one with neither date comes first.
     public func sorted(_ plants: [PlantSummary]) -> [PlantSummary] {
         plants.sorted { a, b in
             switch self {
@@ -253,9 +254,10 @@ public enum PlantSort: String, CaseIterable, Sendable, Identifiable {
                     return self == .newest ? x > y : x < y
                 }
             case .oldestRepot:
-                if a.lastRepottedOn != b.lastRepottedOn {
-                    guard let x = a.lastRepottedOn else { return false }
-                    guard let y = b.lastRepottedOn else { return true }
+                let first = a.lastRepottedOn ?? a.acquiredOn, second = b.lastRepottedOn ?? b.acquiredOn
+                if first != second {
+                    guard let x = first else { return true }
+                    guard let y = second else { return false }
                     return x < y
                 }
             }
