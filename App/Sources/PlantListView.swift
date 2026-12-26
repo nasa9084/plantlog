@@ -128,7 +128,7 @@ struct PlantListView: View {
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("終わる", role: .close) { endSelecting() }
+                Button("終わる", systemImage: "checkmark", role: .close) { endSelecting() }
             }
             ToolbarItem(placement: .bottomBar) {
                 Button(selection.isEmpty ? "株を選んでください" : "\(selection.count)株に記録") {

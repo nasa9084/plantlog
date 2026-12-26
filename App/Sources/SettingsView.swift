@@ -172,10 +172,10 @@ struct ImportPreviewView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる", role: .cancel) { dismiss() }
+                    Button("やめる", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("取り込む") {
+                    Button("取り込む", systemImage: "checkmark") {
                         var done: ImportReport?
                         if model.perform({ done = try $0.importNotion(csv: preview.csv) }), let done { onImported(done) }
                         dismiss()
