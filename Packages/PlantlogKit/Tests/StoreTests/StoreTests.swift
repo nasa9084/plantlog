@@ -72,6 +72,31 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         #expect(try store.backup().thumbnails.isEmpty)
     }
 
+    @Test func theUsualDilutionIsOnlyAStart() throws {
+        let id = try add("A")
+        var spray = Material(kind: .pesticide, name: "殺菌剤見本", dilution: 2000)
+        try store.save(spray)
+        let event = Event(type: .pesticide, date: day("2026-10-01"))
+        try store.save(EventDraft(event: event, plantIds: [id], materials: [.init(spray)]))
+        #expect(try store.detail(id)?.events[0].materials == ["殺菌剤見本 2000倍"])
+        // A new usual dilution leaves what was recorded alone
+        spray.dilution = 1000
+        try store.save(spray)
+        #expect(try store.materials().map(\.dilution) == [1000])
+        #expect(try store.eventDraft(event.id)?.materials.map(\.dilution) == [2000])
+    }
+
+    @Test func materialsFromBeforeTheUsualDilution() throws {
+        let database = try DatabaseQueue()
+        try Schema.migrator.migrate(database, upTo: "1")
+        try database.write {
+            try $0.execute(sql: "INSERT INTO material (id, kind, name) VALUES (?, 'liquid', '液肥見本')", arguments: [ULID.generate()])
+        }
+        let materials = try Store(database).materials()
+        #expect(materials.map(\.name) == ["液肥見本"])
+        #expect(materials.map(\.dilution) == [nil])
+    }
+
     @Test func eventsAreNewestFirst() throws {
         let id = try add("A")
         for (type, date) in [(EventType.repot, "2025-04-01"), (.water, "2026-10-02"), (.repot, "2026-04-01")] {
@@ -175,7 +200,7 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         var first = parent
         first.parentId = child.id
         try store.updatePlant(first, acquisition: Acquisition(shop: "見本園芸"))
-        let feed = Material(kind: .tonic, name: "活力剤見本")
+        let feed = Material(kind: .tonic, name: "活力剤見本", dilution: 500)
         try store.save(feed)
         try store.save(EventDraft(
             event: Event(type: .water, date: day("2026-10-01")), plantIds: [parent.id, child.id],

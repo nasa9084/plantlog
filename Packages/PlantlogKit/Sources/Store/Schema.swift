@@ -97,6 +97,9 @@ enum Schema {
                 );
                 """)
         }
+        migrator.registerMigration("material.dilution") { db in
+            try db.execute(sql: "ALTER TABLE material ADD COLUMN dilution INTEGER")
+        }
         return migrator
     }
 }

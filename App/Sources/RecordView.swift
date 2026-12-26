@@ -143,7 +143,7 @@ struct RecordView: View {
                         if let index {
                             draft.materials.remove(at: index)
                         } else {
-                            draft.materials.append(.init(materialId: material.id))
+                            draft.materials.append(.init(material))
                         }
                     } label: {
                         Label {
@@ -155,16 +155,16 @@ struct RecordView: View {
                     .buttonStyle(.borderless)
                     .accessibilityAddTraits(index == nil ? [] : .isSelected)
                     Spacer()
-                    if let index {
-                        TextField("倍率", value: $draft.materials[index].dilution, format: .number)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 80)
-                        Text("倍").foregroundStyle(.secondary)
+                    if let index, material.kind.isDiluted || draft.materials[index].dilution != nil {
+                        DilutionField(dilution: $draft.materials[index].dilution)
+                            .frame(maxWidth: 100)
                     }
                 }
             }
-            NavigationLink("肥料・薬剤を追加") { MaterialEditView(material: nil) }
+            NavigationLink("肥料・薬剤を追加") {
+                // What is added here was used here
+                MaterialEditView(newKind: draft.event.type.usualMaterialKind) { draft.materials.append(.init($0)) }
+            }
         }
     }
 
@@ -253,26 +253,67 @@ extension Optional where Wrapped == String {
     }
 }
 
+extension Optional where Wrapped == Int {
+    /// For number fields that must not wait for the end of editing. Anything but digits is dropped, and 0 is no value.
+    var digits: String {
+        get { map(String.init) ?? "" }
+        set { self = Int(newValue.filter { $0.isASCII && $0.isNumber }).flatMap { $0 > 0 ? $0 : nil } }
+    }
+}
+
+/// A number followed by 倍.
+struct DilutionField: View {
+    @Binding var dilution: Int?
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("倍率", text: $dilution.digits)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .accessibilityLabel("倍率")
+            Text("倍").foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// Adds or edits a fertilizer, tonic or pesticide. Pushed onto a navigation stack.
 struct MaterialEditView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     private let isNew: Bool
+    private let onSaved: (PlantMaterial) -> Void
     @State private var material: PlantMaterial
     @State private var confirmsDelete = false
 
-    init(material: PlantMaterial?) {
-        isNew = material == nil
-        _material = State(initialValue: material ?? PlantMaterial(kind: .liquid, name: ""))
+    init(material: PlantMaterial) {
+        isNew = false
+        onSaved = { _ in }
+        _material = State(initialValue: material)
+    }
+
+    init(newKind: MaterialKind, onSaved: @escaping (PlantMaterial) -> Void = { _ in }) {
+        isNew = true
+        self.onSaved = onSaved
+        _material = State(initialValue: PlantMaterial(kind: newKind, name: ""))
     }
 
     var body: some View {
         Form {
-            TextField("名前", text: $material.name)
-            Picker("種別", selection: $material.kind) {
-                ForEach(MaterialKind.known) { Text($0.title).tag($0) }
+            Section {
+                TextField("名前", text: $material.name)
+                    .accessibilityIdentifier("material-name")
+                Picker("種別", selection: $material.kind) {
+                    ForEach(MaterialKind.known) { Text($0.title).tag($0) }
+                }
+                TextField("メモ", text: $material.note.orEmpty, axis: .vertical)
             }
-            TextField("メモ", text: $material.note.orEmpty, axis: .vertical)
+            if material.kind.isDiluted {
+                Section {
+                    LabeledContent("普段の倍率") { DilutionField(dilution: $material.dilution) }
+                } footer: {
+                    Text("記録で選ぶと、この倍率が入ります。その回だけ変えることもできます。")
+                }
+            }
             if !isNew {
                 Section {
                     Button("消す", role: .destructive) { confirmsDelete = true }
@@ -291,8 +332,13 @@ struct MaterialEditView: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("保存") {
-                    if model.perform({ try $0.save(material) }) { dismiss() }
+                    if !material.kind.isDiluted { material.dilution = nil }
+                    if model.perform({ try $0.save(material) }) {
+                        onSaved(material)
+                        dismiss()
+                    }
                 }
+                .accessibilityIdentifier("save-material")
                 .disabled(material.name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }

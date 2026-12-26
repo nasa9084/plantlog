@@ -211,7 +211,9 @@ struct MaterialListView: View {
                 if !shown.isEmpty {
                     Section(kind.title) {
                         ForEach(shown) { material in
-                            NavigationLink(material.name) { MaterialEditView(material: material) }
+                            NavigationLink { MaterialEditView(material: material) } label: {
+                                LabeledContent(material.name, value: material.dilution.map { "\($0)倍" } ?? "")
+                            }
                         }
                     }
                 }
@@ -227,7 +229,7 @@ struct MaterialListView: View {
         .navigationTitle("肥料・薬剤")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            NavigationLink { MaterialEditView(material: nil) } label: { Label("追加", systemImage: "plus") }
+            NavigationLink { MaterialEditView(newKind: .liquid) } label: { Label("追加", systemImage: "plus") }
         }
         .task {
             do {
