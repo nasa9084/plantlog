@@ -74,10 +74,10 @@ struct RecordView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる", role: .cancel) { dismiss() }
+                    Button("やめる", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    Button("保存", systemImage: "checkmark") { save() }
                         .disabled(draft.plantIds.isEmpty || isLoadingPhotos)
                         .accessibilityIdentifier("save-event")
                 }
@@ -350,7 +350,7 @@ struct MaterialEditView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存") {
+                Button("保存", systemImage: "checkmark") {
                     if !material.kind.isDiluted { material.dilution = nil }
                     if model.perform({ try $0.save(material) }) {
                         onSaved(material)
