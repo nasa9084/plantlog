@@ -63,6 +63,25 @@ final class ScreenshotTests: XCTestCase {
         XCTAssertTrue(event.exists, "記録した出来事が出ない")
     }
 
+    func testTransferringForAPrice() {
+        launch()
+        plant("アガベ").tap()
+        XCTAssertTrue(app.buttons["記録"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["記録"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["譲った"].firstMatch.waitForExistence(timeout: 10), "記録の画面が出ない")
+        app.buttons["譲った"].firstMatch.tap()
+        let price = app.textFields["event-price"].firstMatch
+        XCTAssertTrue(price.waitForExistence(timeout: 5), "金額の欄が出ない")
+        price.tap()
+        price.typeText("1500")
+        snapshot("14-transfer")
+        // Straight from the keyboard, without leaving the field first
+        app.buttons["save-event"].firstMatch.tap()
+        let event = app.buttons.containing(NSPredicate(format: "label CONTAINS '1,500円'")).firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 10), "金額が出来事に出ない")
+        snapshot("15-transferred")
+    }
+
     func testAddingAPlant() {
         launch()
         app.buttons["株を追加"].firstMatch.tap()
