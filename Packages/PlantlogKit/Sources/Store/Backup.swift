@@ -4,7 +4,8 @@ import GRDB
 
 /// Everything in the app as one JSON file.
 public struct Backup: Codable, Sendable, Equatable {
-    static let currentVersion = 1
+    /// 2 added the price of an event.
+    static let currentVersion = 2
 
     var app = "plantlog"
     var version = currentVersion

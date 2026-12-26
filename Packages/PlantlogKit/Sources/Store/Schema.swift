@@ -97,6 +97,9 @@ enum Schema {
                 );
                 """)
         }
+        migrator.registerMigration("2") { db in
+            try db.execute(sql: "ALTER TABLE event ADD COLUMN price REAL")
+        }
         return migrator
     }
 }
