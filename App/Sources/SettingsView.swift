@@ -220,7 +220,7 @@ struct MaterialListView: View {
         .overlay {
             if materials?.isEmpty == true {
                 ContentUnavailableView(
-                    "まだありません", systemImage: "pills", description: Text("持っている肥料や薬剤を足すと、記録のときに選べます。")
+                    "まだありません", image: "event.fertilize", description: Text("持っている肥料や薬剤を足すと、記録のときに選べます。")
                 )
             }
         }
