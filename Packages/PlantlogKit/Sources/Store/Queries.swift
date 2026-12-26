@@ -224,6 +224,7 @@ enum Queries {
 public enum PlantSort: String, CaseIterable, Sendable, Identifiable {
     case name
     case newest
+    case oldest
     case oldestRepot
 
     public var id: Self { self }
@@ -232,20 +233,24 @@ public enum PlantSort: String, CaseIterable, Sendable, Identifiable {
         switch self {
         case .name: "名前"
         case .newest: "入手日が新しい順"
+        case .oldest: "入手日が古い順"
         case .oldestRepot: "植え替えが古い順"
         }
     }
+
+    /// Whether the list is ordered by when the plants were acquired.
+    public var isByAcquisition: Bool { self == .newest || self == .oldest }
 
     /// Plants with no date come last.
     public func sorted(_ plants: [PlantSummary]) -> [PlantSummary] {
         plants.sorted { a, b in
             switch self {
             case .name: break
-            case .newest:
+            case .newest, .oldest:
                 if a.acquiredOn != b.acquiredOn {
                     guard let x = a.acquiredOn else { return false }
                     guard let y = b.acquiredOn else { return true }
-                    return x > y
+                    return self == .newest ? x > y : x < y
                 }
             case .oldestRepot:
                 if a.lastRepottedOn != b.lastRepottedOn {

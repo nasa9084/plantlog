@@ -182,7 +182,7 @@ struct PlantRow: View {
         var parts: [String] = []
         if plant.status != .alive { parts.append(plant.status.title) }
         if let cultivar = plant.cultivar { parts.append(cultivar) }
-        if sort == .newest {
+        if sort.isByAcquisition {
             parts.append(plant.acquiredOn.map { "入手 \($0.text)" } ?? "入手日なし")
         } else {
             parts.append(plant.lastRepottedOn.map { "植え替え \($0.text)" } ?? "植え替えの記録なし")

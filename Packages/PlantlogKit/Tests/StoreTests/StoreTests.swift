@@ -156,6 +156,8 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         #expect(PlantSort.name.sorted(plants).suffix(2).map(\.number) == ["10", "11"])
         #expect(PlantSort.newest.sorted(plants).first?.name == "C")
         #expect(PlantSort.newest.sorted(plants).last?.name == "A")
+        #expect(PlantSort.oldest.sorted(plants).first?.name == "B")
+        #expect(PlantSort.oldest.sorted(plants).last?.name == "A")
     }
 
     @Test func updatesFollowChanges() async throws {
