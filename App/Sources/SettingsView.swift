@@ -162,6 +162,7 @@ struct ImportPreviewView: View {
                     LabeledContent("変わらない株", value: "\(report.unchanged)")
                 }
                 section("読めなかったところ", report.problems, footer: "その項目だけを空にして取り込みます。")
+                section("確かめてほしいところ", report.notices, footer: "このまま取り込めます。違っていたら、Notionの表を直して取り込み直してください。")
                 section(
                     "直す株", report.updated.map { "\($0.name): \($0.columns.joined(separator: "、"))" }
                 )
