@@ -95,12 +95,14 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
     }
 
     @Test func relationToAPageWithParentheses() {
-        let (name, id) = NotionTable.relation(
-            "見本 (大) (%E6%A4%8D%E7%89%A9/%E8%A6%8B%E6%9C%AC%200123456789abcdef0123456789abcdef.md), 次 (x)"
+        let pages = NotionTable.relations(
+            "見本 (大) (%E6%A4%8D%E7%89%A9/%E8%A6%8B%E6%9C%AC%200123456789abcdef0123456789abcdef.md), 次  (https://www.notion.so/0123456789abcdef0123456789abcde1?pvs=21)"
         )
-        #expect(name == "見本 (大)")
-        #expect(id == "0123456789abcdef0123456789abcdef")
-        #expect(NotionTable.relation("見本 (大)").name == "見本 (大)")
+        #expect(pages == [
+            NotionRelation(name: "見本 (大)", pageId: "0123456789abcdef0123456789abcdef"),
+            NotionRelation(name: "次", pageId: "0123456789abcdef0123456789abcde1"),
+        ])
+        #expect(NotionTable.relations("見本 (大)") == [NotionRelation(name: "見本 (大)")])
     }
 
     @Test func otherFiles() {

@@ -77,20 +77,31 @@ extension Store {
             let row = table.rows[index]
             guard var plant = try Plant.fetchOne(db, key: plantIds[index]) else { continue }
             plant.parentId = nil
-            if let parent = row.parentName {
-                let candidates = table.rows.indices.filter { other in
-                    other != index && (row.parentExternalId != nil && table.rows[other].externalId != nil
-                        ? table.rows[other].externalId == row.parentExternalId : table.rows[other].name == parent)
-                }
-                if candidates.count == 1 {
-                    plant.parentId = plantIds[candidates[0]]
-                } else {
+            for relative in row.relatives where plant.parentId == nil {
+                let candidates = table.indices(of: relative, from: index)
+                guard candidates.count == 1 else {
                     report.problems.append(
                         candidates.isEmpty
-                            ? "\(row.name): 親株「\(parent)」が見つかりません"
-                            : "\(row.name): 親株「\(parent)」が\(candidates.count)株あり、どれか決められません"
+                            ? "\(row.name): 親株「\(relative.name)」がCSVの中に見つかりません"
+                            : "\(row.name): 親株「\(relative.name)」が\(candidates.count)株あり、どれか決められません"
                     )
+                    continue
                 }
+                let other = candidates[0]
+                let isMutual = table.rows[other].relatives.contains { table.indices(of: $0, from: other).contains(index) }
+                if isMutual {
+                    switch table.rows[other].isParent(of: row) {
+                    case true?: break
+                    case false?: continue
+                    case nil:
+                        // Both rows come here; one line is enough
+                        if index < other || !needsParent.contains(other) {
+                            report.problems.append("\(row.name)と\(relative.name): どちらが親株か決められません")
+                        }
+                        continue
+                    }
+                }
+                plant.parentId = plantIds[other]
             }
             try plant.update(db)
         }
@@ -195,6 +206,20 @@ extension Store {
     }
 }
 
+extension NotionTable {
+    /// The rows a relation of row `index` can mean.
+    fileprivate func indices(of relative: NotionRelation, from index: Int) -> [Int] {
+        let found = rows.indices.filter { other in
+            other != index && (relative.pageId != nil && rows[other].externalId != nil
+                ? rows[other].externalId == relative.pageId : rows[other].name == relative.name)
+        }
+        guard found.count > 1 else { return found }
+        // Of several plants with the name, take those whose own relation names this row
+        let mutual = found.filter { rows[$0].relatives.contains { $0.name == rows[index].name } }
+        return mutual.isEmpty ? found : mutual
+    }
+}
+
 extension NotionRow {
     /// Takes the columns the CSV lacks from `old`. With `keepingEmpty`, empty
     /// values too, for a plant that was typed in the app.
@@ -215,6 +240,7 @@ extension NotionRow {
         fill(.sowedOn, \.sowedOn)
         fill(.parent, \.parentName)
         fill(.parent, \.parentExternalId)
+        fill(.parent, \.moreParents)
         fill(.note, \.note)
         fill(.careNote, \.careNote)
         if row.externalId == nil { row.externalId = old.externalId }
@@ -233,7 +259,7 @@ extension NotionRow {
             case .price: price != old.price
             case .form: form != old.form
             case .sowedOn: sowedOn != old.sowedOn
-            case .parent: parentName != old.parentName || parentExternalId != old.parentExternalId
+            case .parent: relatives != old.relatives || (moreParents == nil) != (old.moreParents == nil)
             case .note: note != old.note
             case .careNote: careNote != old.careNote
             }

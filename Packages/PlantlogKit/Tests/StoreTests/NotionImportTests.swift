@@ -135,6 +135,83 @@ import Testing
 
     @Test func ambiguousParentsAreReported() throws {
         let report = try load("A,☆,,,,,,", "A,☆,,,,,,", "子,☆,,,,,A,", "孫,☆,,,,,いない,")
-        #expect(report.problems == ["子: 親株「A」が2株あり、どれか決められません", "孫: 親株「いない」が見つかりません"])
+        #expect(report.problems == ["子: 親株「A」が2株あり、どれか決められません", "孫: 親株「いない」がCSVの中に見つかりません"])
+    }
+
+    static let relationHeader = "名前,購入日,開始時状態,親株"
+
+    /// A two-way relation, as Notion exports it.
+    static let twoWay = [
+        "親,2025/11/03,苗,\"子 (1) (https://www.notion.so/1-00000000000000000000000000000001?pvs=21), 子 (2) (https://www.notion.so/2-00000000000000000000000000000002?pvs=21)\"",
+        "子 (1),2026/06/26,子株,親  (https://www.notion.so/00000000000000000000000000000003?pvs=21)",
+        "子 (2),,子株,親  (https://www.notion.so/00000000000000000000000000000003?pvs=21)",
+    ]
+
+    @Test func twoWayParentsHaveOneDirection() throws {
+        let report = try load(Self.twoWay[0], Self.twoWay[1], Self.twoWay[2], header: Self.relationHeader)
+        #expect(report.problems.isEmpty)
+        #expect(try plant("親").parent == nil)
+        #expect(try plant("親").children.map(\.name) == ["子 (1)", "子 (2)"])
+        #expect(try plant("子 (1)").parent?.name == "親")
+        #expect(try plant("子 (1)").children.isEmpty)
+    }
+
+    @Test func aDeadPlantOfTheSameNameIsNotTheParent() throws {
+        let report = try load("親,2024/01/01,苗,", Self.twoWay[0], Self.twoWay[1], Self.twoWay[2], header: Self.relationHeader)
+        #expect(report.problems.isEmpty)
+        let parent = try #require(try plant("子 (1)").parent)
+        #expect(try store.detail(parent.id)?.acquisition?.date == day("2025-11-03"))
+        #expect(try plant("子 (2)").parent == parent)
+    }
+
+    @Test func relationsWithoutLinks() throws {
+        let report = try load(
+            "親,,苗,\"子 (1), 子 (2)\"", "子 (1),,子株,親", "子 (2),,子株,親", header: Self.relationHeader
+        )
+        #expect(report.problems.isEmpty)
+        #expect(try plant("親").children.map(\.name) == ["子 (1)", "子 (2)"])
+        #expect(try plant("親").parent == nil)
+    }
+
+    @Test func aPlantBetweenTwoGenerationsKeepsItsParent() throws {
+        try load("A,,苗,B", "B,,子株,\"C (x-00000000000000000000000000000001), A (x-00000000000000000000000000000002)\"",
+            "C,,子株,B", header: Self.relationHeader)
+        // B and C are both offsets without a date, so only A and B are decided
+        #expect(try plant("B").parent?.name == "A")
+        #expect(try plant("C").parent == nil)
+    }
+
+    @Test func datesDecideWhenTheFormsDoNot() throws {
+        try load("新,2026/01/01,苗,古", "古,2025/01/01,苗,新", header: Self.relationHeader)
+        #expect(try plant("新").parent?.name == "古")
+        #expect(try plant("古").parent == nil)
+    }
+
+    @Test func undecidedTwoWayParentsAreReportedOnce() throws {
+        let report = try load("A,,,B", "B,,,A", header: Self.relationHeader)
+        #expect(report.problems == ["AとB: どちらが親株か決められません"])
+        #expect(try plant("A").parent == nil)
+        #expect(try plant("B").parent == nil)
+    }
+
+    /// What the first version left behind.
+    @Test func importingAgainLinksRowsOfTheFirstVersion() throws {
+        let lines = ("親,,苗,子", "子,,茎,親")
+        try load(lines.0, lines.1, header: Self.relationHeader)
+        var (parent, child) = (try plant("親").plant, try plant("子").plant)
+        parent.parentId = child.id
+        child.parentId = nil
+        for plant in [parent, child] { try store.updatePlant(plant, acquisition: Acquisition()) }
+        try store.database.write { db in
+            for var source in try ImportSource.fetchAll(db) {
+                source.row.moreParents = nil
+                try source.update(db)
+            }
+        }
+
+        try load(lines.0, lines.1, header: Self.relationHeader)
+        #expect(try plant("親").parent == nil)
+        #expect(try plant("子").parent?.name == "親")
+        #expect(try load(lines.0, lines.1, header: Self.relationHeader).unchanged == 2)
     }
 }
