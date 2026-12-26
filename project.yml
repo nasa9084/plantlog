@@ -1,7 +1,7 @@
 # "Plantlog" is the project's own name and stays. What people see is APP_DISPLAY_NAME
 name: Plantlog
 options:
-  bundleIdPrefix: tech.web-apps.plantlog
+  bundleIdPrefix: tech.web-apps.botaniclip
   developmentLanguage: ja
   deploymentTarget:
     iOS: "26.0"
@@ -13,9 +13,9 @@ settings:
     SWIFT_VERSION: "5.0"
     # Apple Developer Program team ID (not a secret). Used only to sign for the App Store
     APP_STORE_TEAM_ID: "N39449B642"
-    # Provisional until the app gets its name. The bundle ID can't change once a build is uploaded
-    APP_DISPLAY_NAME: "Plantlog"
-    APP_BUNDLE_ID: "tech.web-apps.plantlog"
+    # The bundle ID can't change once a build is uploaded
+    APP_DISPLAY_NAME: "Botaniclip"
+    APP_BUNDLE_ID: "tech.web-apps.botaniclip"
 packages:
   PlantlogKit:
     path: Packages/PlantlogKit

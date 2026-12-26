@@ -79,7 +79,7 @@ struct SettingsView: View {
             }
             .fileExporter(
                 isPresented: Binding { export != nil } set: { if !$0 { export = nil } }, document: export,
-                contentType: .json, defaultFilename: "plantlog-\(LocalDate.today)"
+                contentType: .json, defaultFilename: "botaniclip-\(LocalDate.today)"
             ) { result in
                 if case .failure(let error) = result { message = error.localizedDescription }
             }
