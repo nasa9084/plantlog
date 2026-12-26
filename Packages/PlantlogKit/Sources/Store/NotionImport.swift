@@ -124,10 +124,11 @@ extension Store {
     }
 
     /// Every plant, with the Notion row it stands for. The order is the order
-    /// of adding, which for imported plants is the order of the table.
+    /// of adding, which for imported plants is the order of the table. Seed lots
+    /// are left out: a row in Notion is always one plant.
     private static func knownPlants(_ db: Database) throws -> [NotionMatching.Known] {
         let sources = try Dictionary(uniqueKeysWithValues: ImportSource.fetchAll(db).map { ($0.plantId, $0.row) })
-        return try Plant.fetchAll(db, sql: "SELECT * FROM plant ORDER BY rowid").map { plant in
+        return try Plant.fetchAll(db, sql: "SELECT * FROM plant WHERE seedCount IS NULL ORDER BY rowid").map { plant in
             if let row = sources[plant.id] {
                 return NotionMatching.Known(plantId: plant.id, row: row, wasImported: true)
             }

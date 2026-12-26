@@ -1,4 +1,4 @@
-/// One pot.
+/// One pot, or a lot of seeds waiting to sprout (`seedCount`).
 public struct Plant: Codable, Hashable, Sendable, Identifiable {
     public var id: ULID
     public var name: String
@@ -16,6 +16,10 @@ public struct Plant: Codable, Hashable, Sendable, Identifiable {
     public var price: Double?
     public var form: StartForm?
     public var sowedOn: LocalDate?
+    /// How many seeds a lot holds, the sprouted ones included. Nil for a plant.
+    public var seedCount: Int?
+    /// The seed lot this plant sprouted from.
+    public var lotId: ULID?
     /// The three things that change what a plant needs now. They are recorded
     /// only when they change; nil means not recorded yet.
     public var place: Place?
@@ -28,8 +32,8 @@ public struct Plant: Codable, Hashable, Sendable, Identifiable {
     public init(
         id: ULID = .generate(), name: String, cultivar: String? = nil, number: String? = nil,
         status: PlantStatus = .alive, kind: String? = nil, parentId: ULID? = nil, acquisitionId: ULID? = nil,
-        price: Double? = nil, form: StartForm? = nil, sowedOn: LocalDate? = nil, place: Place? = nil,
-        hasLeaves: Bool? = nil, isBlooming: Bool? = nil, note: String? = nil, careNote: String? = nil
+        price: Double? = nil, form: StartForm? = nil, sowedOn: LocalDate? = nil,
+        seedCount: Int? = nil, lotId: ULID? = nil, place: Place? = nil, hasLeaves: Bool? = nil, isBlooming: Bool? = nil, note: String? = nil, careNote: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -42,12 +46,16 @@ public struct Plant: Codable, Hashable, Sendable, Identifiable {
         self.price = price
         self.form = form
         self.sowedOn = sowedOn
+        self.seedCount = seedCount
+        self.lotId = lotId
         self.place = place
         self.hasLeaves = hasLeaves
         self.isBlooming = isBlooming
         self.note = note
         self.careNote = careNote
     }
+
+    public var isSeedLot: Bool { seedCount != nil }
 }
 
 public struct PlantStatus: OpenEnum {
@@ -57,15 +65,23 @@ public struct PlantStatus: OpenEnum {
     public static let alive = Self(rawValue: "alive")
     public static let dead = Self(rawValue: "dead")
     public static let transferred = Self(rawValue: "transferred")
-    public static let known: [Self] = [.alive, .dead, .transferred]
+    /// A seed lot that nothing more is expected from.
+    public static let finished = Self(rawValue: "finished")
+    public static let known: [Self] = [.alive, .dead, .transferred, .finished]
+    public static let knownForPlants: [Self] = known.filter { $0 != .finished }
 
     public var title: String {
         switch self {
         case .alive: "育成中"
         case .dead: "枯れた"
         case .transferred: "譲った"
+        case .finished: "終わったタネ"
         default: rawValue
         }
+    }
+
+    public var titleForSeedLot: String {
+        self == .alive ? "発芽待ち" : title
     }
 }
 

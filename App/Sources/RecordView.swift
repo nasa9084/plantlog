@@ -90,6 +90,7 @@ struct RecordView: View {
                 }
             }
             .onAppear(perform: prepare)
+            .onChange(of: draft.plantIds) { leaveSproutForLots() }
         }
         .interactiveDismissDisabled(!draft.newPhotos.isEmpty || draft.event.note != nil || draft.event.price != nil)
     }
@@ -105,7 +106,17 @@ struct RecordView: View {
         } else {
             let type = EventType(rawValue: lastType)
             if EventType.known.contains(type) { draft.event.type = type }
+            leaveSproutForLots()
         }
+    }
+
+    /// Sprouting of a seed lot makes new plants, so it is recorded with `SproutView`.
+    private var canChooseSprout: Bool {
+        eventId != nil || !model.plants(draft.plantIds).contains(where: \.isSeedLot)
+    }
+
+    private func leaveSproutForLots() {
+        if draft.event.type == .sprout, !canChooseSprout { draft.event.type = .observe }
     }
 
     private var plantsText: String {
@@ -115,7 +126,7 @@ struct RecordView: View {
 
     private var typeGrid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 8)], spacing: 8) {
-            ForEach(EventType.known) { type in
+            ForEach(EventType.known.filter { $0 != .sprout || canChooseSprout }) { type in
                 let isSelected = draft.event.type == type
                 Button { draft.event.type = type } label: {
                     VStack(spacing: 4) {

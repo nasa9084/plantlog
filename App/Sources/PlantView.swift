@@ -22,12 +22,14 @@ struct PlantView: View {
     private enum Sheet: Identifiable {
         case edit(PlantDetail)
         case record
+        case sprout(PlantSummary)
         case event(ULID)
 
         var id: String {
             switch self {
             case .edit: "edit"
             case .record: "record"
+            case .sprout: "sprout"
             case .event(let id): id.rawValue
             }
         }
@@ -37,6 +39,7 @@ struct PlantView: View {
         List {
             if let detail {
                 photos(detail)
+                if let seedCount = detail.plant.seedCount { seeds(detail, seedCount: seedCount) }
                 now(detail.plant)
                 events(detail)
                 basics(detail)
@@ -55,6 +58,7 @@ struct PlantView: View {
             switch sheet {
             case .edit(let detail): PlantEditView(plant: detail.plant, acquisition: detail.acquisition)
             case .record: RecordView(plantIds: [id])
+            case .sprout(let lot): SproutView(lot: lot)
             case .event(let event): RecordView(eventId: event)
             }
         }
@@ -119,14 +123,47 @@ struct PlantView: View {
         }
     }
 
+    /// How far a seed lot has come, and the way to turn seeds into plants.
+    private func seeds(_ detail: PlantDetail, seedCount: Int) -> some View {
+        let sprouted = detail.sprouts.count
+        let isWaiting = detail.plant.status == .alive
+        return Section {
+            LabeledContent("タネの数", value: "\(seedCount)粒")
+            LabeledContent(
+                "発芽", value: "\(sprouted)株（\((Double(sprouted) / Double(max(seedCount, 1))).formatted(.percent.precision(.fractionLength(0))))）"
+            )
+            if isWaiting {
+                Button("発芽した分を株にする", systemImage: "leaf.fill") {
+                    if let lot = model.plants([id]).first { sheet = .sprout(lot) }
+                }
+                Button("残りの発芽を待つのをやめる", systemImage: PlantStatus.finished.symbol) {
+                    model.perform { try $0.setFinished(true, lot: id) }
+                }
+            } else if detail.plant.status == .finished {
+                Button("発芽待ちに戻す", systemImage: "arrow.uturn.backward") {
+                    model.perform { try $0.setFinished(false, lot: id) }
+                }
+            }
+            ForEach(detail.sprouts) { sprout in
+                NavigationLink(value: sprout.id) { LabeledContent("発芽した株", value: sprout.name) }
+            }
+        } header: {
+            Text("タネ")
+        } footer: {
+            if detail.plant.status == .finished { Text("一覧では「終わったタネ」に絞り込むと出ます。") }
+        }
+    }
+
     /// The three things that change through the year, each recorded in one tap.
     private func now(_ plant: Plant) -> some View {
         Section {
-            stateRow("葉", isOn: plant.hasLeaves, yes: "ある", no: "ない") { value in
-                model.perform { try $0.setHasLeaves(value, plant: id, today: .today) }
-            }
-            stateRow("花", isOn: plant.isBlooming, yes: "咲いている", no: "ない") { value in
-                model.perform { try $0.setBlooming(value, plant: id, today: .today) }
+            if !plant.isSeedLot {
+                stateRow("葉", isOn: plant.hasLeaves, yes: "ある", no: "ない") { value in
+                    model.perform { try $0.setHasLeaves(value, plant: id, today: .today) }
+                }
+                stateRow("花", isOn: plant.isBlooming, yes: "咲いている", no: "ない") { value in
+                    model.perform { try $0.setBlooming(value, plant: id, today: .today) }
+                }
             }
             Picker("置き場所", selection: Binding { plant.place } set: { place in
                 model.perform { try $0.setPlace(place, plant: id) }
@@ -137,7 +174,7 @@ struct PlantView: View {
         } header: {
             Text("いま")
         } footer: {
-            Text("変わったときに押すと、今日の出来事として残ります。")
+            if !plant.isSeedLot { Text("変わったときに押すと、今日の出来事として残ります。") }
         }
     }
 
@@ -158,7 +195,7 @@ struct PlantView: View {
         let plant = detail.plant
         let acquisition = detail.acquisition
         return Section("基本") {
-            LabeledContent("状態", value: plant.status.title)
+            LabeledContent("状態", value: plant.isSeedLot ? plant.status.titleForSeedLot : plant.status.title)
             row("品種", plant.cultivar)
             row("種類", plant.kind.map { genus in PlantKind.named(genus).map { "\($0.title)（\(genus)）" } ?? genus })
             row("最終植え替え", detail.lastRepottedOn?.text)
@@ -169,6 +206,9 @@ struct PlantView: View {
             row("まとめて買った額", total(acquisition))
             row("入手時の形", plant.form?.title)
             row("播種日", plant.sowedOn?.text)
+            if let lot = detail.lot {
+                NavigationLink(value: lot.id) { LabeledContent("もとのタネ", value: lot.name) }
+            }
             if let parent = detail.parent {
                 NavigationLink(value: parent.id) { LabeledContent("親株", value: parent.name) }
             }

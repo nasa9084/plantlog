@@ -130,6 +130,43 @@ final class ScreenshotTests: XCTestCase {
         snapshot("08-settings")
     }
 
+    func testSeeds() {
+        launch()
+        // A lot of seeds is one entry
+        app.buttons["株を追加"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["タネをまとめて"].firstMatch.waitForExistence(timeout: 10))
+        app.buttons["タネをまとめて"].firstMatch.tap()
+        let name = app.textFields["plant-name"].firstMatch
+        name.tap()
+        name.typeText("タネ見本")
+        let count = app.textFields["タネの数"].firstMatch
+        count.tap()
+        count.typeText("3")
+        snapshot("14-add-seeds")
+        app.buttons["保存"].firstMatch.tap()
+        XCTAssertTrue(plant("タネ見本").waitForExistence(timeout: 10), "追加したタネが一覧に出ない")
+        snapshot("15-list-seeds")
+
+        // Two of them sprout and become plants
+        plant("タネ見本").tap()
+        let sprout = app.buttons["発芽した分を株にする"].firstMatch
+        XCTAssertTrue(sprout.waitForExistence(timeout: 10), "タネのページが出ない")
+        sprout.tap()
+        let increment = app.steppers.buttons.element(boundBy: 1)
+        XCTAssertTrue(increment.waitForExistence(timeout: 10))
+        increment.tap()
+        snapshot("16-sprout")
+        app.buttons["save-sprouts"].firstMatch.tap()
+        XCTAssertTrue(plant("タネ見本 2").waitForExistence(timeout: 10), "発芽した株がタネのページに出ない")
+        sleep(1)
+        snapshot("17-seed-lot")
+        plant("タネ見本 2").tap()
+        let lot = plant("もとのタネ")
+        for _ in 0 ..< 4 where !lot.exists { app.swipeUp() }
+        XCTAssertTrue(lot.exists, "株からもとのタネをたどれない")
+        snapshot("18-sprouted-plant")
+    }
+
     func testLargeText() {
         launch("-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL")
         snapshot("09-large-list")

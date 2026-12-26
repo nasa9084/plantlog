@@ -15,12 +15,14 @@ struct PlantListView: View {
     private enum Sheet: Identifiable {
         case add
         case record([ULID])
+        case sprout(PlantSummary)
         case settings
 
         var id: String {
             switch self {
             case .add: "add"
             case .record: "record"
+            case .sprout: "sprout"
             case .settings: "settings"
             }
         }
@@ -38,22 +40,23 @@ struct PlantListView: View {
     var body: some View {
         @Bindable var model = model
         let shown = shown
+        let lots = shown.filter(\.isSeedLot)
+        let plants = shown.filter { !$0.isSeedLot }
         NavigationStack {
             // With a selection, a tap on a row would select it instead of opening the plant
             List(selection: editMode.isEditing ? $selection : nil) {
-                ForEach(shown) { plant in
-                    NavigationLink(value: plant.id) { PlantRow(plant: plant, sort: sort) }
-                        .swipeActions(edge: .leading) {
-                            Button("記録", systemImage: "square.and.pencil") { sheet = .record([plant.id]) }
-                                .tint(.green)
-                        }
+                if lots.isEmpty {
+                    rows(plants)
+                } else {
+                    Section("タネ") { rows(lots) }
+                    if !plants.isEmpty { Section("株") { rows(plants) } }
                 }
             }
             .listStyle(.plain)
             .overlay { emptyState(isEmpty: shown.isEmpty) }
             .environment(\.editMode, $editMode)
             .navigationTitle("植物")
-            .navigationSubtitle(subtitle(count: shown.count))
+            .navigationSubtitle(subtitle(plants: plants.count, lots: lots.count))
             .searchable(text: $search, prompt: "名前、店、メモ")
             .toolbar { toolbar(shown) }
             .navigationDestination(for: ULID.self) { PlantView(id: $0) }
@@ -62,6 +65,7 @@ struct PlantListView: View {
             switch sheet {
             case .add: PlantEditView(plant: nil)
             case .record(let ids): RecordView(plantIds: ids) { endSelecting() }
+            case .sprout(let lot): SproutView(lot: lot)
             case .settings: SettingsView()
             }
         }
@@ -73,10 +77,25 @@ struct PlantListView: View {
         .task { await model.followPlants() }
     }
 
-    private func subtitle(count: Int) -> String {
+    private func rows(_ plants: [PlantSummary]) -> some View {
+        ForEach(plants) { plant in
+            NavigationLink(value: plant.id) { PlantRow(plant: plant, sort: sort) }
+                .swipeActions(edge: .leading) {
+                    if plant.isSeedLot, plant.status == .alive {
+                        Button("発芽", systemImage: "leaf.fill") { sheet = .sprout(plant) }
+                            .tint(.green)
+                    }
+                    Button("記録", systemImage: "square.and.pencil") { sheet = .record([plant.id]) }
+                        .tint(plant.isSeedLot ? .blue : .green)
+                }
+        }
+    }
+
+    private func subtitle(plants: Int, lots: Int) -> String {
         guard model.plants != nil else { return "" }
+        if status == PlantStatus.finished.rawValue { return "\(PlantStatus.finished.title) \(lots)件" }
         let title = status == Self.everyStatus ? "すべて" : PlantStatus(rawValue: status).title
-        return "\(title) \(count)株"
+        return "\(title) \(plants)株" + (lots > 0 ? "、タネ\(lots)件" : "")
     }
 
     @ViewBuilder
@@ -96,7 +115,7 @@ struct PlantListView: View {
         } else if isEmpty, !search.isEmpty {
             ContentUnavailableView.search(text: search)
         } else if isEmpty {
-            ContentUnavailableView("この状態の株はありません", systemImage: "line.3.horizontal.decrease")
+            ContentUnavailableView("この状態のものはありません", systemImage: "line.3.horizontal.decrease")
         }
     }
 
@@ -183,6 +202,11 @@ struct PlantRow: View {
         var parts: [String] = []
         if plant.status != .alive { parts.append(plant.status.title) }
         if let cultivar = plant.cultivar { parts.append(cultivar) }
+        if let seedCount = plant.seedCount {
+            parts.append("\(seedCount)粒のうち\(plant.sproutCount)株が発芽")
+            parts.append(plant.sowedOn.map { "播種 \($0.text)" } ?? "まだまいていない")
+            return parts.joined(separator: "・")
+        }
         if sort.isByAcquisition {
             parts.append(plant.acquiredOn.map { "入手 \($0.text)" } ?? "入手日なし")
         } else {
@@ -206,7 +230,7 @@ struct PlantPicker: View {
 
     private var shown: [PlantSummary] {
         PlantSort.name.sorted((model.plants ?? []).filter { plant in
-            plant.id != excluded && (plant.status == .alive || selection.contains(plant.id) || !search.isEmpty)
+            plant.id != excluded && (allowsMany || !plant.isSeedLot) && (plant.status == .alive || selection.contains(plant.id) || !search.isEmpty)
                 && plant.matches(search)
         })
     }

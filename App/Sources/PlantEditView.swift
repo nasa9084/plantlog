@@ -2,7 +2,7 @@ import Domain
 import Store
 import SwiftUI
 
-/// Adds one or more plants, or edits one.
+/// Adds one or more plants or a lot of seeds, or edits one.
 struct PlantEditView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -11,6 +11,8 @@ struct PlantEditView: View {
     @State private var plant: Plant
     @State private var acquisition: Acquisition
     @State private var count = 1
+    /// Apart from `plant.seedCount`, which is nil while its field is empty.
+    @State private var isSeedLot: Bool
     @State private var suggestions: Suggestions?
     /// The kind follows the name until the user chooses one.
     @State private var guessesKind: Bool
@@ -19,6 +21,7 @@ struct PlantEditView: View {
     init(plant: Plant?, acquisition: Acquisition? = nil) {
         isNew = plant == nil
         _plant = State(initialValue: plant ?? Plant(name: ""))
+        _isSeedLot = State(initialValue: plant?.isSeedLot ?? false)
         _acquisition = State(initialValue: acquisition ?? Acquisition(date: plant == nil ? .today : nil))
         _guessesKind = State(initialValue: plant == nil)
     }
@@ -26,16 +29,32 @@ struct PlantEditView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if isNew {
+                    Picker("登録するもの", selection: $isSeedLot) {
+                        Text("株").tag(false)
+                        Text("タネをまとめて").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
                 Section {
                     SuggestingField(title: "名前", text: $plant.name, suggestions: isNew ? suggestions?.names ?? [] : [])
                         .accessibilityIdentifier("plant-name")
                     TextField("品種", text: $plant.cultivar.orEmpty)
-                    if isNew {
+                    if isSeedLot {
+                        countRow("タネの数", $plant.seedCount, prompt: "およその数でよい")
+                        OptionalDateRow(title: "播種日", date: $plant.sowedOn)
+                    } else if isNew {
                         Stepper("株数 \(count)", value: $count, in: 1 ... 100)
                     } else {
                         TextField("個体番号", text: $plant.number.orEmpty)
+                    }
+                    if !isNew {
                         Picker("状態", selection: $plant.status) {
-                            ForEach(PlantStatus.known) { Text($0.title).tag($0) }
+                            ForEach(isSeedLot ? PlantStatus.known : PlantStatus.knownForPlants) {
+                                Text(isSeedLot ? $0.titleForSeedLot : $0.title).tag($0)
+                            }
                         }
                     }
                     NavigationLink {
@@ -55,20 +74,26 @@ struct PlantEditView: View {
                         LabeledContent("親株", value: plant.parentId.flatMap { model.plants([$0]).first?.title } ?? "なし")
                     }
                 } footer: {
-                    if isNew, count > 1 { Text("\(count)株を登録し、個体番号を続けて付けます。") }
+                    if isNew, isSeedLot {
+                        Text("1件として登録します。発芽したら、その数だけ株に分けられます。")
+                    } else if isNew, count > 1 {
+                        Text("\(count)株を登録し、個体番号を続けて付けます。")
+                    }
                 }
 
                 Section("入手") {
                     OptionalDateRow(title: "入手日", date: $acquisition.date)
                     SuggestingField(title: "店", text: $acquisition.shop.orEmpty, suggestions: suggestions?.shops ?? [])
                     SuggestingField(title: "イベント", text: $acquisition.fair.orEmpty, suggestions: suggestions?.fairs ?? [])
-                    YenRow(title: "1株の価格", value: $plant.price)
-                    Picker("入手時の形", selection: $plant.form) {
-                        Text("未記録").tag(StartForm?.none)
-                        ForEach(StartForm.known) { Text($0.title).tag(StartForm?.some($0)) }
-                    }
-                    if plant.form == .seed || plant.sowedOn != nil {
-                        OptionalDateRow(title: "播種日", date: $plant.sowedOn)
+                    YenRow(title: isSeedLot ? "1粒の価格" : "1株の価格", value: $plant.price)
+                    if !isSeedLot {
+                        Picker("入手時の形", selection: $plant.form) {
+                            Text("未記録").tag(StartForm?.none)
+                            ForEach(StartForm.known) { Text($0.title).tag(StartForm?.some($0)) }
+                        }
+                        if plant.form == .seed || plant.sowedOn != nil {
+                            OptionalDateRow(title: "播種日", date: $plant.sowedOn)
+                        }
                     }
                     DisclosureGroup("まとめて買ったとき") {
                         YenRow(title: "合計額", value: $acquisition.total)
@@ -84,18 +109,22 @@ struct PlantEditView: View {
 
                 if !isNew {
                     Section {
-                        Button("この株を消す", role: .destructive) { confirmsDelete = true }
+                        Button(isSeedLot ? "このタネを消す" : "この株を消す", role: .destructive) { confirmsDelete = true }
                             .confirmationDialog("「\(plant.name)」を消しますか？", isPresented: $confirmsDelete, titleVisibility: .visible) {
                                 Button("消す", role: .destructive) {
                                     if model.perform({ try $0.deletePlant(plant.id) }) { dismiss() }
                                 }
                             } message: {
-                                Text("この株だけの出来事と写真の記録も消えます。枯れた株は、消さずに「枯れた」と記録すると残せます。")
+                                Text(
+                                    isSeedLot
+                                        ? "このタネだけの出来事と写真の記録も消えます。発芽した株は残ります。"
+                                        : "この株だけの出来事と写真の記録も消えます。枯れた株は、消さずに「枯れた」と記録すると残せます。"
+                                )
                             }
                     }
                 }
             }
-            .navigationTitle(isNew ? "株を追加" : "株の編集")
+            .navigationTitle(isNew ? "追加" : isSeedLot ? "タネの編集" : "株の編集")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -103,7 +132,7 @@ struct PlantEditView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存", systemImage: "checkmark") { save() }
-                        .disabled(plant.name.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .disabled(!canSave)
                 }
             }
             .onAppear {
@@ -115,9 +144,13 @@ struct PlantEditView: View {
         }
     }
 
-    private func countRow(_ title: String, _ value: Binding<Int?>) -> some View {
+    private var canSave: Bool {
+        !plant.name.trimmingCharacters(in: .whitespaces).isEmpty && (!isSeedLot || (plant.seedCount ?? 0) > 0)
+    }
+
+    private func countRow(_ title: String, _ value: Binding<Int?>, prompt: String = "なし") -> some View {
         LabeledContent(title) {
-            TextField(title, value: value, format: .number, prompt: Text("なし"))
+            TextField(title, value: value, format: .number, prompt: Text(prompt))
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
         }
@@ -125,9 +158,10 @@ struct PlantEditView: View {
 
     private func save() {
         plant.name = plant.name.trimmingCharacters(in: .whitespaces)
+        if isSeedLot { plant.form = .seed } else { plant.seedCount = nil }
         let saved = model.perform { store in
             if isNew {
-                try store.addPlants(plant, acquisition: acquisition, count: count)
+                try store.addPlants(plant, acquisition: acquisition, count: isSeedLot ? 1 : count)
             } else {
                 try store.updatePlant(plant, acquisition: acquisition)
             }

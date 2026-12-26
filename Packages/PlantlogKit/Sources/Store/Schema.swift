@@ -103,6 +103,13 @@ enum Schema {
         migrator.registerMigration("material.dilution") { db in
             try db.execute(sql: "ALTER TABLE material ADD COLUMN dilution INTEGER")
         }
+        migrator.registerMigration("plant.seedLot") { db in
+            try db.execute(sql: """
+                ALTER TABLE plant ADD COLUMN seedCount INTEGER;
+                ALTER TABLE plant ADD COLUMN lotId TEXT REFERENCES plant(id) ON DELETE SET NULL;
+                CREATE INDEX plant_lotId ON plant(lotId);
+                """)
+        }
         return migrator
     }
 }

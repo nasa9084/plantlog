@@ -42,6 +42,68 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         #expect(more[0].acquisitionId == nil)
     }
 
+    @Test func seedsSproutIntoPlants() throws {
+        let mother = try add("親")
+        let purchase = Acquisition(date: day("2026-10-01"), shop: "見本園芸", quantity: 5)
+        let lot = try store.addPlants(
+            Plant(name: "見本", parentId: mother, price: 100, sowedOn: day("2026-10-02"), seedCount: 5, place: .heated, note: "袋の色"),
+            acquisition: purchase
+        )[0]
+        #expect(try store.summaries().first { $0.id == lot.id }?.seedCount == 5)
+
+        let first = try store.sprout(2, from: lot.id, on: day("2026-10-10"))
+        #expect(first.map(\.number) == ["1", "2"])
+        let plant = try #require(try store.detail(first[0].id))
+        #expect(!plant.plant.isSeedLot && plant.plant.form == .seed && plant.plant.place == .heated)
+        #expect(plant.plant.sowedOn == day("2026-10-02") && plant.plant.price == 100 && plant.plant.note == nil)
+        #expect(plant.acquisition == purchase && plant.parent?.id == mother && plant.lot?.id == lot.id)
+        #expect(plant.events.map(\.event.type) == [.sprout])
+        var detail = try #require(try store.detail(lot.id))
+        #expect(detail.sprouts.map(\.id) == first.map(\.id))
+        #expect(detail.events.map(\.plantCount) == [3])
+        #expect(detail.plant.status == .alive)
+
+        // One more than were counted: the lot is finished and its count follows
+        #expect(try store.sprout(4, from: lot.id, on: day("2026-10-12")).map(\.number) == ["3", "4", "5", "6"])
+        detail = try #require(try store.detail(lot.id))
+        #expect(detail.plant.status == .finished && detail.plant.seedCount == 6)
+        #expect(try store.summaries().first { $0.id == lot.id }?.sproutCount == 6)
+
+        // The plants stay when the lot goes
+        try store.deletePlant(lot.id)
+        let left = try #require(try store.detail(first[0].id))
+        #expect(left.lot == nil && left.acquisition == purchase && left.events.count == 1)
+    }
+
+    @Test func givingUpOnSeeds() throws {
+        let lot = try store.addPlants(Plant(name: "見本", seedCount: 5), acquisition: Acquisition())[0].id
+        let plant = try add("株")
+        try store.setFinished(true, lot: lot)
+        #expect(try store.detail(lot)?.plant.status == .finished)
+        try store.setFinished(false, lot: lot)
+        #expect(try store.detail(lot)?.plant.status == .alive)
+        // Neither does anything to a plant
+        try store.setFinished(true, lot: plant)
+        #expect(try store.sprout(1, from: plant, on: day("2026-10-10")).isEmpty)
+        #expect(try store.detail(plant)?.plant.status == .alive)
+    }
+
+    @Test func notionRowsAreNotSeedLots() throws {
+        let lot = try store.addPlants(Plant(name: "見本", seedCount: 5), acquisition: Acquisition())[0].id
+        let report = try store.importNotion(csv: Data("名前,状態\n見本,★".utf8))
+        #expect(report.added == ["見本"])
+        #expect(try store.detail(lot)?.plant.status == .alive)
+    }
+
+    @Test func anOlderDatabaseIsUpgraded() throws {
+        let database = try DatabaseQueue()
+        try Schema.migrator.migrate(database, upTo: "2")
+        try database.write { try $0.execute(sql: "INSERT INTO plant (id, name, status) VALUES (?, '前から', 'alive')", arguments: [ULID.generate()]) }
+        let store = try Store(database)
+        let plant = try #require(try store.summaries().first)
+        #expect(plant.name == "前から" && !plant.isSeedLot && plant.sproutCount == 0)
+    }
+
     @Test func oneEventForSeveralPlants() throws {
         let a = try add("A"), b = try add("B"), c = try add("C")
         let feed = Material(kind: .liquid, name: "液肥見本")
@@ -223,6 +285,8 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         let store = try Store.inMemory()
         let parent = try store.addPlants(Plant(name: "親"), acquisition: Acquisition(shop: "見本園芸"))[0]
         let child = try store.addPlants(Plant(name: "子", parentId: parent.id, place: .outdoor), acquisition: Acquisition())[0]
+        let lot = try store.addPlants(Plant(name: "タネ", seedCount: 3), acquisition: Acquisition())[0]
+        try store.sprout(1, from: lot.id, on: day("2026-10-01"))
         // A plant that points at one stored after it
         var first = parent
         first.parentId = child.id
@@ -258,6 +322,18 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         let id = try #require(try store.summaries().first?.id)
         #expect(try store.detail(id)?.events.map(\.event) == store.backup().events)
         #expect(try store.backup().events.map(\.price) == [nil])
+    }
+
+    /// Files written before seed lots have neither of their fields.
+    @Test func anOlderFile() throws {
+        let store = try Store.inMemory()
+        try store.addPlants(Plant(name: "前から"), acquisition: Acquisition())
+        var backup = try store.backup()
+        backup.version = 2
+        let json = try backup.json()
+        #expect(!String(decoding: json, as: UTF8.self).contains("seedCount"))
+        try store.restore(Backup(json: json))
+        #expect(try store.summaries().map(\.isSeedLot) == [false])
     }
 
     @Test func otherFiles() throws {

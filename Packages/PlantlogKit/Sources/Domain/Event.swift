@@ -61,14 +61,15 @@ public struct EventType: OpenEnum {
     public static let water = Self(rawValue: "water")
     public static let bloom = Self(rawValue: "bloom")
     public static let bloomEnd = Self(rawValue: "bloom_end")
+    public static let sprout = Self(rawValue: "sprout")
     public static let leafOut = Self(rawValue: "leaf_out")
     public static let leafDrop = Self(rawValue: "leaf_drop")
     public static let observe = Self(rawValue: "observe")
     public static let died = Self(rawValue: "died")
     public static let transferred = Self(rawValue: "transferred")
     public static let known: [Self] = [
-        .repot, .divide, .fertilize, .pesticide, .water, .bloom, .bloomEnd, .leafOut, .leafDrop, .observe, .died,
-        .transferred,
+        .repot, .divide, .fertilize, .pesticide, .water, .sprout, .bloom, .bloomEnd, .leafOut, .leafDrop,
+        .observe, .died, .transferred,
     ]
 
     public var title: String {
@@ -80,6 +81,7 @@ public struct EventType: OpenEnum {
         case .water: "水やり"
         case .bloom: "開花"
         case .bloomEnd: "花が終わった"
+        case .sprout: "発芽"
         case .leafOut: "芽吹き"
         case .leafDrop: "落葉"
         case .observe: "観察"
