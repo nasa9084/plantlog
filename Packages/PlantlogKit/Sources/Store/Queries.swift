@@ -70,6 +70,11 @@ public struct EventDraft: Sendable, Equatable {
             self.materialId = materialId
             self.dilution = dilution
         }
+
+        /// A use of `material` at its usual dilution.
+        public init(_ material: Material) {
+            self.init(materialId: material.id, dilution: material.dilution)
+        }
     }
 
     public var event: Event

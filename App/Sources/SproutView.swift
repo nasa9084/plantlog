@@ -28,10 +28,10 @@ struct SproutView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる", role: .cancel) { dismiss() }
+                    Button("やめる", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("株にする") {
+                    Button("株にする", systemImage: "checkmark") {
                         if model.perform({ try $0.sprout(count, from: lot.id, on: date) }) { dismiss() }
                     }
                     .accessibilityIdentifier("save-sprouts")
