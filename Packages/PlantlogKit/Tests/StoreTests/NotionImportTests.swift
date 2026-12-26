@@ -171,6 +171,14 @@ import Testing
         #expect(try store.detail(parent.id)?.acquisition?.date == day("2025-01-01"))
     }
 
+    @Test func correctingTheFormTurnsTheLinkAround() throws {
+        try load("A,,茎,B", "B,,苗,A", header: Self.relationHeader)
+        #expect(try plant("A").parent?.name == "B")
+        try load("A,,苗,B", "B,,茎,A", header: Self.relationHeader)
+        #expect(try plant("A").parent == nil)
+        #expect(try plant("B").parent?.name == "A")
+    }
+
     @Test func relationsWithoutLinks() throws {
         let report = try load(
             "親,,苗,\"子 (1), 子 (2)\"", "子 (1),,子株,親", "子 (2),,子株,親", header: Self.relationHeader

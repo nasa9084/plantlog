@@ -46,6 +46,7 @@ extension Store {
         let matches = NotionMatching.match(rows: table.rows, known: known)
         var plantIds: [ULID] = []
         var needsParent: [Int] = []
+        var changes: [[NotionColumn]] = Array(repeating: [], count: table.rows.count)
 
         for (index, row) in table.rows.enumerated() {
             guard let match = matches[index] else {
@@ -60,6 +61,7 @@ extension Store {
             plantIds.append(before.plantId)
             let after = row.completed(from: before.row, columns: table.columns, keepingEmpty: !before.wasImported)
             let changed = after.changes(from: before.row)
+            changes[index] = changed
             if changed.isEmpty {
                 report.unchanged += 1
             } else {
@@ -70,6 +72,15 @@ extension Store {
             // What Notion has, without what only the app knows, or the next import would take that for removed
             let source = row.completed(from: before.row, columns: table.columns, keepingEmpty: false)
             try ImportSource(plantId: before.plantId, row: source).save(db)
+        }
+
+        // These decide which of two plants is the parent, so a change can turn the link around
+        let deciding: Set<NotionColumn> = [.form, .acquiredOn]
+        for index in table.rows.indices where !deciding.isDisjoint(with: changes[index]) {
+            for other in table.rows[index].relatives.flatMap({ table.indices(of: $0, from: index) }) + [index]
+            where !table.rows[other].relatives.isEmpty && !needsParent.contains(other) {
+                needsParent.append(other)
+            }
         }
 
         // Parents last: they can come after their children in the table
