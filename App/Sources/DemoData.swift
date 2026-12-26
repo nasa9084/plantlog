@@ -46,6 +46,11 @@ enum DemoData {
         try store.addPhotos([photo("2026-11-15", .systemPink)], plant: ids("シクラメン")[0])
         try store.setHasLeaves(true, plant: monstera[0], today: .today)
         try store.setPlace(.heated, plant: monstera[0])
+        let lot = try store.addPlants(
+            Plant(name: "パキポディウム", kind: "Pachypodium", price: 120, form: .seed, sowedOn: day("2026-10-10"), seedCount: 10),
+            acquisition: Acquisition(date: day("2026-10-01"), shop: "たねや", total: 1200, quantity: 10)
+        )[0]
+        try store.sprout(2, from: lot.id, on: day("2026-10-18"))
         return store
     }
 

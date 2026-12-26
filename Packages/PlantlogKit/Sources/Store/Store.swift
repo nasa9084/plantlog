@@ -78,17 +78,62 @@ public final class Store: Sendable {
                 try template.insert(db)
                 return [template]
             }
-            let numbers = try String.fetchAll(
-                db, sql: "SELECT number FROM plant WHERE name = ? AND number IS NOT NULL", arguments: [template.name]
-            ).compactMap { Int($0) }
-            let first = (numbers.max() ?? 0) + 1
-            return try (0 ..< count).map { offset in
-                var plant = template
-                plant.id = .generate()
-                plant.number = String(first + offset)
-                try plant.insert(db)
-                return plant
+            return try Store.insertNumbered(template, count: count, db)
+        }
+    }
+
+    /// Adds `count` copies of `template`, with a 個体番号 counted on from the
+    /// plants of the same name.
+    private static func insertNumbered(_ template: Plant, count: Int, _ db: Database) throws -> [Plant] {
+        let numbers = try String.fetchAll(
+            db, sql: "SELECT number FROM plant WHERE name = ? AND number IS NOT NULL", arguments: [template.name]
+        ).compactMap { Int($0) }
+        let first = (numbers.max() ?? 0) + 1
+        return try (0 ..< count).map { offset in
+            var plant = template
+            plant.id = .generate()
+            plant.number = String(first + offset)
+            try plant.insert(db)
+            return plant
+        }
+    }
+
+    /// Makes `count` seeds of a lot into plants of their own, which take over
+    /// what is known about the seeds. The lot is finished with its last seed.
+    /// - Returns: the new plants, in order; none when `id` is not a seed lot.
+    @discardableResult
+    public func sprout(_ count: Int, from id: ULID, on date: LocalDate) throws -> [Plant] {
+        try database.write { db in
+            guard count > 0, var lot = try Plant.fetchOne(db, key: id), let seedCount = lot.seedCount else { return [] }
+            let plants = try Store.insertNumbered(
+                Plant(
+                    name: lot.name, cultivar: lot.cultivar, kind: lot.kind, parentId: lot.parentId,
+                    acquisitionId: lot.acquisitionId, price: lot.price, form: .seed, sowedOn: lot.sowedOn, lotId: id,
+                    place: lot.place
+                ),
+                count: count, db
+            )
+            let event = Event(type: .sprout, date: date)
+            try event.insert(db)
+            for plant in [id] + plants.map(\.id) { try EventPlant(eventId: event.id, plantId: plant).insert(db) }
+
+            let sprouted = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM plant WHERE lotId = ?", arguments: [id]) ?? 0
+            if sprouted >= seedCount {
+                // There can be more than were counted when sowing
+                lot.seedCount = sprouted
+                lot.status = .finished
+                try lot.update(db)
             }
+            return plants
+        }
+    }
+
+    /// Ends the wait for the seeds of a lot that are left, or takes it up again.
+    public func setFinished(_ isFinished: Bool, lot id: ULID) throws {
+        try database.write { db in
+            guard var lot = try Plant.fetchOne(db, key: id), lot.isSeedLot else { return }
+            lot.status = isFinished ? .finished : .alive
+            try lot.update(db)
         }
     }
 

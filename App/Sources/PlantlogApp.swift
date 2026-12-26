@@ -117,6 +117,7 @@ extension PlantStatus {
         case .alive: "leaf.fill"
         case .dead: "xmark.circle"
         case .transferred: "gift"
+        case .finished: "checkmark.circle"
         default: "questionmark.circle"
         }
     }
@@ -132,6 +133,7 @@ extension EventType {
         case .water: "drop"
         case .bloom: "camera.macro"
         case .bloomEnd: "circle.dotted"
+        case .sprout: "leaf.fill"
         case .leafOut: "leaf"
         case .leafDrop: "wind"
         case .observe: "eye"
@@ -148,7 +150,7 @@ extension EventType {
         case .pesticide: .purple
         case .water: .blue
         case .bloom, .bloomEnd: .pink
-        case .leafOut, .leafDrop: .green
+        case .sprout, .leafOut, .leafDrop: .green
         default: .gray
         }
     }

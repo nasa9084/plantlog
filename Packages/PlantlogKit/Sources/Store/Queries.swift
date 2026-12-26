@@ -15,8 +15,15 @@ public struct PlantSummary: Sendable, Hashable, Identifiable {
     public let lastRepottedOn: LocalDate?
     /// The newest photo of the plant.
     public let photoId: ULID?
+    public let sowedOn: LocalDate?
+    /// Nil for a plant, see `Plant.seedCount`.
+    public let seedCount: Int?
+    /// How many plants came from this seed lot.
+    public let sproutCount: Int
     /// Everything the search field looks in, normalized.
     let searchKey: String
+
+    public var isSeedLot: Bool { seedCount != nil }
 
     public func matches(_ query: String) -> Bool { SearchText.matches(searchKey, query: query) }
 }
@@ -31,6 +38,10 @@ public struct PlantDetail: Sendable, Equatable {
     public let acquisition: Acquisition?
     public let parent: Relative?
     public let children: [Relative]
+    /// The seed lot the plant sprouted from.
+    public let lot: Relative?
+    /// The plants that sprouted from this seed lot.
+    public let sprouts: [Relative]
     /// Newest first.
     public let events: [EventDetail]
     /// Photos linked to the plant or to its events, newest first.
@@ -105,6 +116,7 @@ enum Queries {
     @Sendable static func summaries(_ db: Database) throws -> [PlantSummary] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT p.id, p.name, p.cultivar, p.number, p.status, p.isBlooming, p.kind, p.note, p.careNote,
+              p.sowedOn, p.seedCount, (SELECT COUNT(*) FROM plant s WHERE s.lotId = p.id) AS sproutCount,
               a.date AS acquiredOn, a.shop, a.fair,
               (SELECT MAX(e.date) FROM eventPlant ep JOIN event e ON e.id = ep.eventId
                WHERE ep.plantId = p.id AND e.type = 'repot') AS lastRepottedOn,
@@ -123,6 +135,7 @@ enum Queries {
                 id: row["id"], name: row["name"], cultivar: row["cultivar"], number: row["number"],
                 status: row["status"], isBlooming: row["isBlooming"] ?? false, acquiredOn: row["acquiredOn"],
                 lastRepottedOn: row["lastRepottedOn"], photoId: row["photoId"],
+                sowedOn: row["sowedOn"], seedCount: row["seedCount"], sproutCount: row["sproutCount"],
                 searchKey: SearchText.normalize(words.compactMap(\.self).joined(separator: "\n"))
             )
         }
@@ -143,6 +156,8 @@ enum Queries {
             acquisition: plant.acquisitionId.flatMap { try Acquisition.fetchOne(db, key: $0) },
             parent: plant.parentId.flatMap { try relatives(db, "id = ?", $0).first },
             children: relatives(db, "parentId = ?", id),
+            lot: plant.lotId.flatMap { try relatives(db, "id = ?", $0).first },
+            sprouts: relatives(db, "lotId = ?", id),
             events: events.map { try eventDetail(db, $0) },
             photos: Photo.fetchAll(
                 db,
