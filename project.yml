@@ -9,7 +9,6 @@ settings:
   base:
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
-    TARGETED_DEVICE_FAMILY: "1"
     SWIFT_VERSION: "5.0"
     # Apple Developer Program team ID (not a secret). Used only to sign for the App Store
     APP_STORE_TEAM_ID: "N39449B642"
@@ -36,6 +35,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
+        # iPhone only. XcodeGen sets "1,2" on every iOS target, so the setting has to be here, not at the top
+        TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: $(APP_STORE_TEAM_ID)
@@ -57,6 +58,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).tests.screenshots
+        TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: YES
 schemes:
   Plantlog:
