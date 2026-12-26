@@ -99,10 +99,10 @@ struct PlantEditView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("やめる", role: .cancel) { dismiss() }
+                    Button("やめる", systemImage: "xmark", role: .cancel) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") { save() }
+                    Button("保存", systemImage: "checkmark") { save() }
                         .disabled(plant.name.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
