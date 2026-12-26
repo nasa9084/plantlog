@@ -5,12 +5,18 @@ public struct Event: Codable, Hashable, Sendable, Identifiable {
     /// Events on the same day are ordered by id, which is the order of recording.
     public var date: LocalDate
     public var note: String?
+    /// What was received in yen, for all plants of the event together. 0 means
+    /// given for free; nil means not recorded.
+    public var price: Double?
 
-    public init(id: ULID = .generate(), type: EventType, date: LocalDate, note: String? = nil) {
+    public init(
+        id: ULID = .generate(), type: EventType, date: LocalDate, note: String? = nil, price: Double? = nil
+    ) {
         self.id = id
         self.type = type
         self.date = date
         self.note = note
+        self.price = price
     }
 }
 
@@ -85,6 +91,9 @@ public struct EventType: OpenEnum {
 
     /// Whether the event can list materials.
     public var usesMaterials: Bool { [.fertilize, .pesticide, .repot, .water].contains(self) }
+
+    /// Whether the event can have a price.
+    public var usesPrice: Bool { self == .transferred }
 
     /// The events that decide the same part of a plant's state as this one.
     /// The newest of them wins.

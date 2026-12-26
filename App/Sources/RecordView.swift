@@ -45,6 +45,14 @@ struct RecordView: View {
                         LabeledContent("株", value: plantsText)
                     }
                 }
+                if draft.event.type.usesPrice {
+                    Section {
+                        YenRow(title: draft.plantIds.count > 1 ? "合計額" : "金額", value: $draft.event.price)
+                            .accessibilityIdentifier("event-price")
+                    } footer: {
+                        if draft.plantIds.count > 1 { Text("\(draft.plantIds.count)株を合わせた額を入れます。") }
+                    }
+                }
                 if draft.event.type.usesMaterials { materialSection }
                 photoSection
                 Section("メモ") {
@@ -83,7 +91,7 @@ struct RecordView: View {
             }
             .onAppear(perform: prepare)
         }
-        .interactiveDismissDisabled(!draft.newPhotos.isEmpty || draft.event.note != nil)
+        .interactiveDismissDisabled(!draft.newPhotos.isEmpty || draft.event.note != nil || draft.event.price != nil)
     }
 
     @State private var isPrepared = false
@@ -264,13 +272,24 @@ extension Optional where Wrapped == Int {
 /// A number followed by 倍.
 struct DilutionField: View {
     @Binding var dilution: Int?
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 4) {
             TextField("倍率", text: $dilution.digits)
                 .keyboardType(.numberPad)
                 .multilineTextAlignment(.trailing)
+                .focused($isFocused)
                 .accessibilityLabel("倍率")
+                // Typing replaces the usual dilution instead of adding digits to it
+                .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                    guard let field = note.object as? UITextField else { return }
+                    // After the tap has placed the cursor, and the focus is known
+                    Task {
+                        guard isFocused, field.isFirstResponder else { return }
+                        field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+                    }
+                }
             Text("倍").foregroundStyle(.secondary)
         }
     }

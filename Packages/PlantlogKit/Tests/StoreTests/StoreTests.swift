@@ -117,6 +117,21 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         #expect(try store.summaries()[0].status == .alive)
     }
 
+    @Test func transferredForAPrice() throws {
+        let a = try add("A"), b = try add("B")
+        let event = Event(type: .transferred, date: day("2026-10-01"), price: 1500)
+        try store.save(EventDraft(event: event, plantIds: [a, b]))
+        let detail = try #require(try store.detail(a))
+        #expect(detail.plant.status == .transferred)
+        #expect(detail.events[0].event.price == 1500)
+
+        // Only a transfer has a price
+        var draft = try #require(try store.eventDraft(event.id))
+        draft.event.type = .observe
+        try store.save(draft)
+        #expect(try store.detail(a)?.events[0].event.price == nil)
+    }
+
     @Test func anOlderEventDoesNotOverrideTheState() throws {
         let id = try add("A")
         try store.save(EventDraft(event: Event(type: .bloomEnd, date: day("2026-10-20")), plantIds: [id]))
@@ -214,6 +229,23 @@ func day(_ text: String) -> LocalDate { LocalDate(rawValue: text)! }
         try other.addPlants(Plant(name: "消える"), acquisition: Acquisition())
         try other.restore(Backup(json: backup.json()))
         #expect(try other.backup() == backup)
+    }
+
+    /// Version 1 had no price in events.
+    @Test func versionOne() throws {
+        let json = """
+            {"app":"plantlog","version":1,"acquisitions":[],"eventMaterials":[],"importSources":[],"materials":[],
+            "photos":[],"thumbnails":[],
+            "plants":[{"id":"01KDCH0000000000000000000A","name":"A","status":"transferred"}],
+            "events":[{"id":"01KDCH0000000000000000000B","type":"transferred","date":"2026-10-01"}],
+            "eventPlants":[{"id":"01KDCH0000000000000000000C","eventId":"01KDCH0000000000000000000B",
+            "plantId":"01KDCH0000000000000000000A"}]}
+            """
+        let store = try Store.inMemory()
+        try store.restore(Backup(json: Data(json.utf8)))
+        let id = try #require(try store.summaries().first?.id)
+        #expect(try store.detail(id)?.events.map(\.event) == store.backup().events)
+        #expect(try store.backup().events.map(\.price) == [nil])
     }
 
     @Test func otherFiles() throws {

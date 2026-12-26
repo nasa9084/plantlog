@@ -175,7 +175,9 @@ public final class Store: Sendable {
             let oldPlants = try ULID.fetchAll(
                 db, sql: "SELECT plantId FROM eventPlant WHERE eventId = ?", arguments: [draft.event.id]
             )
-            try draft.event.save(db)
+            var event = draft.event
+            if !event.type.usesPrice { event.price = nil }
+            try event.save(db)
 
             for id in oldPlants where !draft.plantIds.contains(id) {
                 try db.execute(
