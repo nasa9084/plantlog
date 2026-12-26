@@ -216,7 +216,11 @@ extension NotionTable {
         guard found.count > 1 else { return found }
         // Of several plants with the name, take those whose own relation names this row
         let mutual = found.filter { rows[$0].relatives.contains { $0.name == rows[index].name } }
-        return mutual.isEmpty ? found : mutual
+        let left = mutual.isEmpty ? found : mutual
+        guard left.count > 1, let date = rows[index].acquiredOn else { return left }
+        // Then those that were here first
+        let earlier = left.filter { other in rows[other].acquiredOn.map { $0 <= date } ?? true }
+        return earlier.isEmpty ? left : earlier
     }
 }
 

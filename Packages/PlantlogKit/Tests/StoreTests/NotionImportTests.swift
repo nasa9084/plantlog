@@ -164,6 +164,13 @@ import Testing
         #expect(try plant("子 (2)").parent == parent)
     }
 
+    @Test func aPlantAcquiredLaterIsNotTheParent() throws {
+        let report = try load("親,2026/12/01,苗,", "親,2025/01/01,苗,", "子,2026/01/01,子株,親", header: Self.relationHeader)
+        #expect(report.problems.isEmpty)
+        let parent = try #require(try plant("子").parent)
+        #expect(try store.detail(parent.id)?.acquisition?.date == day("2025-01-01"))
+    }
+
     @Test func relationsWithoutLinks() throws {
         let report = try load(
             "親,,苗,\"子 (1), 子 (2)\"", "子 (1),,子株,親", "子 (2),,子株,親", header: Self.relationHeader
