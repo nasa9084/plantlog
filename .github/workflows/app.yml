@@ -1,10 +1,10 @@
 name: app
 
 # Builds the app and goes through its screens on a simulator. The pictures are in the "screens" artifact.
-# Mac minutes are scarce, so this runs only on pull requests that touch what the app is made of, and by hand
+# Runs when what the app is made of changes, on pull requests and again on main after the merge, and by hand
 on:
   pull_request:
-    paths:
+    paths: &app
       - App/**
       - Packages/PlantlogKit/Package.*
       - Packages/PlantlogKit/Sources/**
@@ -12,6 +12,9 @@ on:
       - project.yml
       - .github/scripts/**
       - .github/workflows/app.yml
+  push:
+    branches: [main]
+    paths: *app
   workflow_dispatch:
 
 permissions: {}
