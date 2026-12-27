@@ -41,7 +41,7 @@ Notionが書き出すCSVには行の番号がないので、前に取り込ん�
 swift test --package-path Packages/PlantlogKit
 ```
 
-macOSでもLinuxでも動く（Linuxでは`libsqlite3-dev`が要る）。画面のテストは、アプリの中身を変えたPRのときだけMacで動き、画像を成果物`screens`に残す。
+macOSでもLinuxでも動く（Linuxでは`libsqlite3-dev`が要る）。画面のテストは、アプリの中身を変えたPRと、それをmainにマージしたあとにMacで動き、画像を成果物`screens`に残す。
 
 ## TestFlight
 
